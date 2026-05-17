@@ -450,7 +450,7 @@ class STModel(nn.Module):
         return prompts
 
     def _lang_name(self, lang: str) -> str:
-        return self.lang_codes.get(lang, lang)
+        return lang
 
     def _normalize_langs(
         self, langs: list[str] | None, default: str, batch_size: int

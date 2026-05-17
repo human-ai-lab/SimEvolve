@@ -73,6 +73,7 @@ class STTrainRecipe(Recipe):
         dataset = context.get_dataset_as(STTrainDataset)
 
         unit = STTrainUnit(model)
+        dataset.log_summary("training")
         data_reader = dataset.create_reader(
             context.gangs,
             is_train=True,
@@ -89,12 +90,19 @@ class STTrainRecipe(Recipe):
                     splits=recipe_config.valid_splits,
                     shuffle_window=0,
                     prefetch=0,
+                    max_sentences_per_lang_pair=(
+                        recipe_config.max_validation_sentences_per_lang_pair
+                    ),
                 )
             )
+            valid_dataset.log_summary("validation")
             valid_units = [
                 STValidationUnit(
                     model,
                     max_bleu_batches=recipe_config.max_bleu_batches,
+                    max_bleu_sentences_per_lang_pair=(
+                        recipe_config.max_bleu_sentences_per_lang_pair
+                    ),
                     compute_comet=recipe_config.compute_comet,
                     comet_model=recipe_config.comet_model,
                     comet_batch_size=recipe_config.comet_batch_size,
@@ -170,16 +178,18 @@ class STValidationUnit(EvalUnit[STBatch]):
         self,
         model: Module,
         *,
-        max_bleu_batches: int = 100,
+        max_bleu_batches: int | None = None,
+        max_bleu_sentences_per_lang_pair: int | None = 100,
         compute_comet: bool = False,
         comet_model: str = "Unbabel/XCOMET-XL",
         comet_batch_size: int = 2,
         comet_gpus: int = 1,
         comet_python: str | None = ".comet-venv/bin/python",
-        log_example_batches: int = 5,
+        log_example_batches: int = 1,
     ) -> None:
         self._model = model
         self._max_bleu_batches = max_bleu_batches
+        self._max_bleu_sentences_per_lang_pair = max_bleu_sentences_per_lang_pair
         self._compute_comet_enabled = compute_comet
         self._comet_model_name = comet_model
         self._comet_batch_size = comet_batch_size
@@ -190,7 +200,9 @@ class STValidationUnit(EvalUnit[STBatch]):
         self._srcs: list[str] = []
         self._hyps: list[str] = []
         self._refs: list[str] = []
-        self._lang: str | None = None
+        self._src_langs: list[str] = []
+        self._tgt_langs: list[str] = []
+        self._bleu_lang_pair_counts: dict[tuple[str, str], int] = {}
         self._comet_model: Any | None = None
 
     @override
@@ -199,7 +211,9 @@ class STValidationUnit(EvalUnit[STBatch]):
         self._srcs.clear()
         self._hyps.clear()
         self._refs.clear()
-        self._lang = None
+        self._src_langs.clear()
+        self._tgt_langs.clear()
+        self._bleu_lang_pair_counts.clear()
 
         metric_bag.add("loss", Mean())
         metric_bag.add("num_sentences", Sum())
@@ -221,22 +235,29 @@ class STValidationUnit(EvalUnit[STBatch]):
         metric_bag.get("loss", Mean).update(loss.detach(), weight=num_sentences)
         metric_bag.get("num_sentences", Sum).update(num_sentences)
 
-        if self._num_batches < self._max_bleu_batches:
+        if self._should_process_bleu_batch():
+            bleu_indices = self._select_bleu_indices(batch)
+            if not bleu_indices:
+                self._num_batches += 1
+                return
+
             model = _unwrap_model(self._model)
             tokens = model.generate(
-                batch.source,
-                src_langs=batch.src_langs,
-                tgt_langs=batch.tgt_langs,
+                [batch.source[index] for index in bleu_indices],
+                src_langs=[batch.src_langs[index] for index in bleu_indices],
+                tgt_langs=[batch.tgt_langs[index] for index in bleu_indices],
             )
             hyps = [hyp.strip() for hyp in model.decode(tokens)]
-            refs = [ref.strip() for ref in batch.target_texts]
-            srcs = [src.strip() for src in batch.source_texts]
+            refs = [batch.target_texts[index].strip() for index in bleu_indices]
+            srcs = [batch.source_texts[index].strip() for index in bleu_indices]
+            src_langs = [batch.src_langs[index] for index in bleu_indices]
+            tgt_langs = [batch.tgt_langs[index] for index in bleu_indices]
 
             self._srcs.extend(srcs)
             self._hyps.extend(hyps)
             self._refs.extend(refs)
-            if batch.tgt_langs:
-                self._lang = batch.tgt_langs[0]
+            self._src_langs.extend(src_langs)
+            self._tgt_langs.extend(tgt_langs)
 
             if self._num_batches < self._log_example_batches and hyps:
                 logger.info("validation source: %s", srcs[0])
@@ -245,12 +266,51 @@ class STValidationUnit(EvalUnit[STBatch]):
 
         self._num_batches += 1
 
+    def _select_bleu_indices(self, batch: STBatch) -> list[int]:
+        indices: list[int] = []
+
+        for index, (src_lang, tgt_lang) in enumerate(
+            zip(batch.src_langs, batch.tgt_langs)
+        ):
+            lang_pair = (src_lang, tgt_lang)
+            limit = self._max_bleu_sentences_per_lang_pair
+            if (
+                limit is not None
+                and self._bleu_lang_pair_counts.get(lang_pair, 0) >= limit
+            ):
+                continue
+
+            indices.append(index)
+            self._bleu_lang_pair_counts[lang_pair] = (
+                self._bleu_lang_pair_counts.get(lang_pair, 0) + 1
+            )
+
+        return indices
+
+    def _should_process_bleu_batch(self) -> bool:
+        if self._max_bleu_batches is None:
+            return True
+
+        return self._num_batches < self._max_bleu_batches
+
     @override
     def finalize(self, metric_bag: MetricBag) -> None:
         if not self._hyps:
             return
 
-        bleu = _compute_bleu(self._hyps, self._refs, self._lang)
+        logger.info(
+            "validation BLEU computed on %d sentence(s), capped at %s sentence(s) "
+            "per language pair.",
+            len(self._hyps),
+            self._max_bleu_sentences_per_lang_pair or "unlimited",
+        )
+
+        bleu = _compute_multilingual_bleu(
+            self._hyps,
+            self._refs,
+            self._src_langs,
+            self._tgt_langs,
+        )
         metric_bag.get("bleu", Mean).update(bleu, weight=len(self._hyps))
         metric_bag.get("bleu_sentences", Sum).update(len(self._hyps))
 
@@ -425,6 +485,42 @@ def _compute_bleu(hyps: list[str], refs: list[str], lang: str | None) -> float:
         bleu = sacrebleu.corpus_bleu(hyps, [refs])
 
     return float(bleu.score)
+
+
+def _compute_multilingual_bleu(
+    hyps: list[str],
+    refs: list[str],
+    src_langs: list[str],
+    tgt_langs: list[str],
+) -> float:
+    if len(hyps) != len(refs):
+        raise ValueError("BLEU hypotheses and references must have the same length.")
+
+    if len(hyps) != len(src_langs) or len(hyps) != len(tgt_langs):
+        raise ValueError("BLEU language labels must match hypotheses and references.")
+
+    groups: dict[tuple[str, str], tuple[list[str], list[str]]] = {}
+    for hyp, ref, src_lang, tgt_lang in zip(hyps, refs, src_langs, tgt_langs):
+        group_hyps, group_refs = groups.setdefault((src_lang, tgt_lang), ([], []))
+        group_hyps.append(hyp)
+        group_refs.append(ref)
+
+    weighted_bleu = 0.0
+    total = 0
+    for (src_lang, tgt_lang), (group_hyps, group_refs) in sorted(groups.items()):
+        bleu = _compute_bleu(group_hyps, group_refs, tgt_lang)
+        weight = len(group_hyps)
+        weighted_bleu += bleu * weight
+        total += weight
+        logger.info(
+            "validation BLEU %s-%s: %.4f (%d sentence(s))",
+            src_lang or "unknown",
+            tgt_lang or "unknown",
+            bleu,
+            weight,
+        )
+
+    return weighted_bleu / max(total, 1)
 
 
 def _load_comet_model(model_name: str) -> Any:
