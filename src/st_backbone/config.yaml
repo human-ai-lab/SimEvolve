@@ -63,9 +63,9 @@ recipe:
   seed: 0
   num_accumulate: 1
   valid_splits: valid
-  max_validation_sentences_per_lang_pair: 100
+  max_validation_sentences_per_lang_pair: null
   max_bleu_batches: null
-  max_bleu_sentences_per_lang_pair: 100
+  max_bleu_sentences_per_lang_pair: null
   compute_comet: false
   comet_model: Unbabel/XCOMET-XL
   comet_batch_size: 2

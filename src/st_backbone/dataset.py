@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import logging
+import mmap
 import random
 from collections import Counter
 from dataclasses import dataclass, field
@@ -605,11 +606,15 @@ def _load_audio_file(path: Path) -> tuple[Tensor, int]:
     zip_entry = _parse_zip_byte_range_path(path_str)
     if zip_entry is not None:
         archive_path, offset, size = zip_entry
-        with archive_path.open("rb") as f:
-            f.seek(offset)
-            data = f.read(size)
+        data = _read_from_stored_zip(archive_path, offset, size)
 
-        return _load_audio_bytes(data, path_str)
+        try:
+            return _load_audio_bytes(data, path_str)
+        except Exception as ex:
+            raise RuntimeError(
+                "Failed to decode audio bytes from stored zip range "
+                f"{archive_path}:{offset}:{size}."
+            ) from ex
 
     try:
         import soundfile as sf
@@ -674,6 +679,16 @@ def _parse_zip_byte_range_path(path: str) -> tuple[Path, int, int] | None:
         return None
 
     return Path(f"{archive}.zip"), int(offset), int(size)
+
+
+def _mmap_read(path: Path, offset: int, length: int) -> bytes:
+    with path.open("rb") as f:
+        with mmap.mmap(f.fileno(), length=0, access=mmap.ACCESS_READ) as mmap_obj:
+            return mmap_obj[offset : offset + length]
+
+
+def _read_from_stored_zip(zip_path: Path, offset: int, length: int) -> bytes:
+    return _mmap_read(zip_path, offset, length)
 
 
 def _resample(waveform: Tensor, source_rate: int, target_rate: int) -> Tensor:

@@ -13,6 +13,8 @@ dependencies = [
     "sacrebleu[ja]>=2.6.0",
     "torchaudio==2.9.1",
     "torchcodec>=0.11.1",
+    "simulstream>=0.3.0",
+    "mweralign>=1.0.1",
 ]
 
 [build-system]

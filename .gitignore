@@ -14,6 +14,7 @@ htmlcov/
 # Virtual environments and local tooling
 .venv/
 .comet-venv/
+.uv-cache/
 venv/
 env/
 .env

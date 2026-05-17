@@ -22,6 +22,8 @@ Examples:
 Optional environment variables:
   SAMPLING_ALPHA                      Multilingual sampling alpha. Default: 0.5
   SAMPLING_UNIT                       lang_pair or source. Default: lang_pair
+  MAX_VALIDATION_SENTENCES_PER_LANG_PAIR Validation cap per language pair. Default: 1000
+  MAX_BLEU_SENTENCES_PER_LANG_PAIR    BLEU cap per language pair. Default: 1000
   VALIDATE_CHECKPOINT_EVERY_N_STEPS   Validation/checkpoint interval. Default: 2000
   MAX_NUM_FRAMES_PER_BATCH            Override dataset max_num_frames_per_batch. Default: 600000
 EOF
@@ -52,8 +54,10 @@ MASTER_ADDR="${MASTER_ADDR:-127.0.0.1}"
 MASTER_PORT="${MASTER_PORT:-${MASTER_PORT:-29500}}"
 SAMPLING_ALPHA="${SAMPLING_ALPHA:-0.5}"
 SAMPLING_UNIT="${SAMPLING_UNIT:-lang_pair}"
-VALIDATE_CHECKPOINT_EVERY_N_STEPS="${VALIDATE_CHECKPOINT_EVERY_N_STEPS:-20}"
-MAX_NUM_FRAMES_PER_BATCH="${MAX_NUM_FRAMES_PER_BATCH:-200000}"
+MAX_VALIDATION_SENTENCES_PER_LANG_PAIR="${MAX_VALIDATION_SENTENCES_PER_LANG_PAIR:-1000}"
+MAX_BLEU_SENTENCES_PER_LANG_PAIR="${MAX_BLEU_SENTENCES_PER_LANG_PAIR:-1000}"
+VALIDATE_CHECKPOINT_EVERY_N_STEPS="${VALIDATE_CHECKPOINT_EVERY_N_STEPS:-2000}"
+MAX_NUM_FRAMES_PER_BATCH="${MAX_NUM_FRAMES_PER_BATCH:-600000}"
 DATA_ROOT="${DATA_ROOT:-${ROOT_PATH}/data}"
 OUTPUT_DIR="${OUTPUT_DIR:-${ROOT_PATH}/checkpoints/multilingual/${wandb_name}}"
 MANIFEST_LIST="${MANIFEST_LIST:-${OUTPUT_DIR}/multilingual_sources.tsv}"
@@ -83,7 +87,7 @@ mkdir -p "${OUTPUT_DIR}"
 } > "${MANIFEST_LIST}"
 
 export TF_ENABLE_ONEDNN_OPTS="${TF_ENABLE_ONEDNN_OPTS:-0}"
-export WANDB_MODE="${WANDB_MODE:-offline}"
+export WANDB_MODE="${WANDB_MODE:-online}"
 
 common_args=(
   --config-file "${CONFIG_FILE}"
@@ -96,7 +100,9 @@ common_args=(
   --config "dataset.config_overrides.sampling_unit='${SAMPLING_UNIT}'"
   --config "dataset.config_overrides.max_num_frames_per_batch=${MAX_NUM_FRAMES_PER_BATCH}"
   --config "recipe.valid_splits='${VALID_SPLIT}'"
-  --config "regime.publish_metrics_every_n_steps=10"
+  --config "recipe.max_validation_sentences_per_lang_pair=${MAX_VALIDATION_SENTENCES_PER_LANG_PAIR}"
+  --config "recipe.max_bleu_sentences_per_lang_pair=${MAX_BLEU_SENTENCES_PER_LANG_PAIR}"
+  --config "regime.publish_metrics_every_n_steps=100"
   --config "regime.validate_every_n_steps=${VALIDATE_CHECKPOINT_EVERY_N_STEPS}"
   --config "regime.checkpoint_every_n_steps=${VALIDATE_CHECKPOINT_EVERY_N_STEPS}"
   --config "common.metric_recorders.wandb.project='${WANDB_PROJECT}'"
@@ -109,6 +115,8 @@ echo "  manifest list: ${MANIFEST_LIST}"
 echo "  train split:   ${TRAIN_SPLIT}"
 echo "  valid split:   ${VALID_SPLIT}"
 echo "  sampling:      ${SAMPLING_UNIT}, alpha=${SAMPLING_ALPHA}"
+echo "  valid cap:     ${MAX_VALIDATION_SENTENCES_PER_LANG_PAIR}/lang-pair"
+echo "  BLEU cap:      ${MAX_BLEU_SENTENCES_PER_LANG_PAIR}/lang-pair"
 echo "  output dir:    ${OUTPUT_DIR}"
 echo "  config file:   ${CONFIG_FILE}"
 echo "  train entry:   ${TRAIN_ENTRY}"

@@ -366,7 +366,14 @@ class STModel(nn.Module):
         return features, lens
 
     def forward_adaptor(self, encoder_states: Tensor) -> Tensor:
-        return self.llm_proj(self.ln_speech(encoder_states))
+        ln_dtype = _module_parameter_dtype(self.ln_speech, encoder_states.dtype)
+        proj_dtype = _module_parameter_dtype(self.llm_proj, ln_dtype)
+        llm_dtype = self.llm.get_input_embeddings().weight.dtype
+
+        hidden_states = self.ln_speech(encoder_states.to(dtype=ln_dtype))
+        speech_embeds = self.llm_proj(hidden_states.to(dtype=proj_dtype))
+
+        return speech_embeds.to(dtype=llm_dtype)
 
     def wrap_prompt(self, speech_embeds: Tensor, tokenized_prompts: Any) -> Tensor:
         prompt_ids = tokenized_prompts.input_ids.to(self.device)
@@ -552,6 +559,7 @@ def _build_careless_whisper_encoder(
         audio_encoder._use_mask(config.careless_whisper_use_causal_mask)
 
     audio_encoder.to(dtype=torch_dtype)
+    _keep_whisper_layer_norms_fp32(audio_encoder)
     encoder_dim = int(model.dims.n_audio_state)
     frontend = CarelessWhisperFrontend(
         log_mel_spectrogram=log_mel_spectrogram,
@@ -562,6 +570,20 @@ def _build_careless_whisper_encoder(
     )
 
     return frontend, audio_encoder, encoder_dim
+
+
+def _keep_whisper_layer_norms_fp32(module: nn.Module) -> None:
+    # CarelessWhisper's LayerNorm casts activations to fp32 internally, so its
+    # parameters must stay fp32 even when the rest of the encoder runs in bf16.
+    for child in module.modules():
+        if isinstance(child, nn.LayerNorm):
+            child.float()
+
+
+def _module_parameter_dtype(module: nn.Module, fallback: torch.dtype) -> torch.dtype:
+    for parameter in module.parameters():
+        return parameter.dtype
+    return fallback
 
 
 def _import_careless_whisper(source_dir: Path) -> Any:

@@ -33,9 +33,9 @@ class STTrainRecipeConfig:
     seed: int = 0
     num_accumulate: int = 1
     valid_splits: str | None = "valid"
-    max_validation_sentences_per_lang_pair: int | None = 100
+    max_validation_sentences_per_lang_pair: int | None = None
     max_bleu_batches: int | None = None
-    max_bleu_sentences_per_lang_pair: int | None = 100
+    max_bleu_sentences_per_lang_pair: int | None = None
     compute_comet: bool = False
     comet_model: str = "Unbabel/XCOMET-XL"
     comet_batch_size: int = 2
