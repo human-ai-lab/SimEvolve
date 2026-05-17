@@ -13,7 +13,7 @@ Environment overrides:
   BEAM_SIZE=4
   MAX_NEW_TOKENS=128
   MODEL_CONFIG=src/st_backbone/config.yaml
-  INFERENCE_PROMPT=src/st_backbone/st_prompt_infer.json
+  INFERENCE_PROMPT=src/st_backbone/st_prompt.json
   EXP_ROOT=exp_results/simuleval_results
   POLICY_NAME=SwiftST-naive-prefix
 EOF
@@ -40,7 +40,7 @@ chunk_sizes=(1.0 2.0 3.0 4.0 5.0)
 beam_size=${BEAM_SIZE:-4}
 max_new_tokens=${MAX_NEW_TOKENS:-128}
 model_config=${MODEL_CONFIG:-${ROOT_PATH}/src/st_backbone/config.yaml}
-inference_prompt=${INFERENCE_PROMPT:-${ROOT_PATH}/src/st_backbone/st_prompt_infer.json}
+inference_prompt=${INFERENCE_PROMPT:-${ROOT_PATH}/src/st_backbone/st_prompt.json}
 exp_root=${EXP_ROOT:-${ROOT_PATH}/exp_results/simuleval_results}
 policy_name=${POLICY_NAME:-SwiftST-naive-prefix}
 

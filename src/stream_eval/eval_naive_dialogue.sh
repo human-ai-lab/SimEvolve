@@ -14,7 +14,7 @@ Environment overrides:
   MAX_SPEECH_CONTEXT_SECONDS=30.0
   BEAM_SIZE=4
   MODEL_CONFIG=src/st_backbone/config.yaml
-  INFERENCE_PROMPT=src/st_backbone/st_prompt_infer.json
+  INFERENCE_PROMPT=src/st_backbone/st_prompt.json
   BASE_CONFIG=src/stream_eval/config/naive_processor.yaml
   EXP_ROOT=exp_results/stream_results
   PROCESSOR_NAME=SwiftST-naive-dialogue
@@ -43,7 +43,7 @@ chunk_size=${CHUNK_SIZE:-0.3}
 max_speech_context_seconds=${MAX_SPEECH_CONTEXT_SECONDS:-30.0}
 beam_size=${BEAM_SIZE:-4}
 model_config=${MODEL_CONFIG:-${ROOT_PATH}/src/st_backbone/config.yaml}
-inference_prompt=${INFERENCE_PROMPT:-${ROOT_PATH}/src/st_backbone/st_prompt_infer.json}
+inference_prompt=${INFERENCE_PROMPT:-${ROOT_PATH}/src/st_backbone/st_prompt.json}
 base_config=${BASE_CONFIG:-${SCRIPT_DIR}/config/naive_processor.yaml}
 exp_root=${EXP_ROOT:-${ROOT_PATH}/exp_results/stream_results}
 processor_name=${PROCESSOR_NAME:-SwiftST-naive-dialogue}
