@@ -16,6 +16,7 @@ Environment overrides:
   INFERENCE_PROMPT=src/st_backbone/st_prompt.json
   EXP_ROOT=exp_results/simuleval_results
   POLICY_NAME=SwiftST-naive-prefix
+  LATENCY_METRICS="LAAL AL AP DAL ATD"
 EOF
 }
 
@@ -43,6 +44,7 @@ model_config=${MODEL_CONFIG:-${ROOT_PATH}/src/st_backbone/config.yaml}
 inference_prompt=${INFERENCE_PROMPT:-${ROOT_PATH}/src/st_backbone/st_prompt.json}
 exp_root=${EXP_ROOT:-${ROOT_PATH}/exp_results/simuleval_results}
 policy_name=${POLICY_NAME:-SwiftST-naive-prefix}
+latency_metrics=(${=LATENCY_METRICS:-LAAL AL AP DAL ATD})
 
 case "${device_arg}" in
     cpu|cuda|cuda:*)
@@ -126,6 +128,7 @@ PY
         --output "${out_path}"
         --device "${runtime_device}"
         --eval-latency-unit "${latency_unit}"
+        --latency-metrics "${latency_metrics[@]}"
         --sacrebleu-tokenizer "${sacrebleu_tokenizer}"
         --model-config "${model_config}"
         --source-language "${src_lang}"
@@ -168,5 +171,10 @@ with path.open("r", encoding="utf-8") as src, tmp_path.open("w", encoding="utf-8
         dst.write(json.dumps(json.loads(line), ensure_ascii=False) + "\n")
 tmp_path.replace(path)
 PY
+
+        uv run python "${SCRIPT_DIR}/score_computation_aware.py" \
+            --output "${out_path}" \
+            --eval-latency-unit "${latency_unit}" \
+            --latency-metrics "${latency_metrics[@]}"
     fi
 done
