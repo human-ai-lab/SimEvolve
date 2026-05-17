@@ -1,0 +1,58 @@
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments and local tooling
+.venv/
+.comet-venv/
+venv/
+env/
+.env
+.env.*
+!.env.example
+
+# Build artifacts
+build/
+dist/
+*.whl
+
+# Training data and outputs
+data
+data/
+checkpoints/
+outputs/
+runs/
+wandb/
+lightning_logs/
+tensorboard/
+*.ckpt
+*.pt
+*.pth
+*.safetensors
+
+# Logs and temporary files
+*.log
+*.tmp
+*.swp
+*.swo
+.DS_Store
+
+# Hugging Face / model caches if created locally
+.cache/
+cache/
+hf_cache/
+pretrained/
+
+# External project generated files
+MAGIC-TTS/*.egg-info/
+MAGIC-TTS/magictts.egg-info/
+CarelessWhisper-streaming/*.egg-info/
