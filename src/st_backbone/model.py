@@ -34,7 +34,7 @@ AUDIO_PLACEHOLDER_TOKEN = "<|audio_here|>"
 
 
 @dataclass(frozen=True)
-class CarelessWhisperFrontend:
+class WhisperFrontend:
     log_mel_spectrogram: Any
     pad_or_trim: Any
     n_samples: int
@@ -81,6 +81,8 @@ class DecodeConfig:
 class STModelConfig:
     src_lang: str = "en"
     tgt_lang: str = "de"
+    speech_encoder_backend: str = "whisper"
+    whisper_model: str = "large-v3"
     careless_whisper_source_dir: Path = Path("CarelessWhisper-streaming")
     careless_whisper_model: str = "large-v2"
     careless_whisper_chunk_size_ms: int = 300
@@ -132,7 +134,7 @@ class STModel(nn.Module):
         self,
         config: STModelConfig,
         *,
-        processor: Any,
+        processor: WhisperFrontend,
         audio_encoder: nn.Module,
         llm: nn.Module,
         llm_tokenizer: Any,
@@ -454,11 +456,14 @@ class STModel(nn.Module):
 
         max_len = int(feature_lens.max().item())
         max_len = max(1, min(max_len, features.size(-1) // 2))
-        encoder_output = self.audio_encoder(
-            features,
-            index=[0, max_len],
-            mask=self.config.careless_whisper_use_causal_mask,
-        )
+        if _is_careless_whisper_backend(self.config):
+            encoder_output = self.audio_encoder(
+                features,
+                index=[0, max_len],
+                mask=self.config.careless_whisper_use_causal_mask,
+            )
+        else:
+            encoder_output = self.audio_encoder(features)
 
         return encoder_output[:, :max_len, :]
 
@@ -486,6 +491,9 @@ class STModel(nn.Module):
 
     def init_speech_encoder_cache_state(self) -> CarelessWhisperEncoderCacheState:
         state = CarelessWhisperEncoderCacheState()
+        if not _is_careless_whisper_backend(self.config):
+            return state
+
         audio_ctx = int(self.audio_encoder.positional_embedding.size(0))
 
         def save_to_cache(module: nn.Module, _: object, output: Tensor) -> Tensor:
@@ -883,15 +891,23 @@ class STModel(nn.Module):
 
 def create_st_model(config: STModelConfig) -> STModel:
     torch_dtype = _resolve_torch_dtype(config.torch_dtype)
-
-    processor, audio_encoder, encoder_dim = _build_careless_whisper_encoder(
-        config, torch_dtype
+    speech_encoder_backend = _normalize_speech_encoder_backend(
+        config.speech_encoder_backend
     )
+
+    if speech_encoder_backend == "careless_whisper":
+        processor, audio_encoder, encoder_dim = _build_careless_whisper_encoder(
+            config, torch_dtype
+        )
+    else:
+        processor, audio_encoder, encoder_dim = _build_openai_whisper_encoder(
+            config, torch_dtype
+        )
 
     if config.freeze_encoder:
         audio_encoder.requires_grad_(False)
         audio_encoder.eval()
-        logger.info("Frozen CarelessWhisper encoder parameters.")
+        logger.info("Frozen %s encoder parameters.", config.speech_encoder_backend)
 
     llm, llm_tokenizer = _build_llm(config, torch_dtype)
     llm_dim = llm.config.hidden_size
@@ -912,7 +928,7 @@ def create_st_model(config: STModelConfig) -> STModel:
 
 def _build_careless_whisper_encoder(
     config: STModelConfig, torch_dtype: torch.dtype
-) -> tuple[CarelessWhisperFrontend, nn.Module, int]:
+) -> tuple[WhisperFrontend, nn.Module, int]:
     whisper_rt = _import_careless_whisper(config.careless_whisper_source_dir)
     from whisper_rt.audio import HOP_LENGTH, N_SAMPLES, log_mel_spectrogram, pad_or_trim
 
@@ -933,7 +949,7 @@ def _build_careless_whisper_encoder(
     audio_encoder.to(dtype=torch_dtype)
     _keep_whisper_layer_norms_fp32(audio_encoder)
     encoder_dim = int(model.dims.n_audio_state)
-    frontend = CarelessWhisperFrontend(
+    frontend = WhisperFrontend(
         log_mel_spectrogram=log_mel_spectrogram,
         pad_or_trim=pad_or_trim,
         n_samples=int(N_SAMPLES),
@@ -942,6 +958,47 @@ def _build_careless_whisper_encoder(
     )
 
     return frontend, audio_encoder, encoder_dim
+
+
+def _build_openai_whisper_encoder(
+    config: STModelConfig, torch_dtype: torch.dtype
+) -> tuple[WhisperFrontend, nn.Module, int]:
+    import whisper
+    from whisper.audio import HOP_LENGTH, N_SAMPLES, log_mel_spectrogram, pad_or_trim
+
+    model = whisper.load_model(config.whisper_model, device="cpu")
+    audio_encoder = model.encoder
+    audio_encoder.to(dtype=torch_dtype)
+    _keep_whisper_layer_norms_fp32(audio_encoder)
+    encoder_dim = int(model.dims.n_audio_state)
+    frontend = WhisperFrontend(
+        log_mel_spectrogram=log_mel_spectrogram,
+        pad_or_trim=pad_or_trim,
+        n_samples=int(N_SAMPLES),
+        hop_length=int(HOP_LENGTH),
+        n_mels=int(model.dims.n_mels),
+    )
+
+    return frontend, audio_encoder, encoder_dim
+
+
+def _is_careless_whisper_backend(config: STModelConfig) -> bool:
+    return _normalize_speech_encoder_backend(
+        config.speech_encoder_backend
+    ) == "careless_whisper"
+
+
+def _normalize_speech_encoder_backend(backend: str) -> str:
+    normalized = backend.lower().replace("-", "_")
+    if normalized in {"whisper", "openai_whisper", "openaiwhisper"}:
+        return "whisper"
+    if normalized in {"careless_whisper", "carelesswhisper"}:
+        return "careless_whisper"
+
+    raise ValueError(
+        "Unsupported speech_encoder_backend "
+        f"{backend!r}. Expected 'whisper' or 'careless_whisper'."
+    )
 
 
 def _keep_whisper_layer_norms_fp32(module: nn.Module) -> None:

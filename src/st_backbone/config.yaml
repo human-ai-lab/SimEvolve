@@ -5,6 +5,12 @@ model:
   config_overrides:
     src_lang: en
     tgt_lang: de
+    # Speech encoder backend options:
+    #   whisper: OpenAI Whisper encoder; uses whisper_model, default large-v3.
+    #   careless_whisper: CarelessWhisper streaming encoder; ignores whisper_model
+    #     and uses the careless_whisper_* settings below.
+    speech_encoder_backend: whisper
+    whisper_model: large-v3
     careless_whisper_source_dir: CarelessWhisper-streaming
     careless_whisper_model: large-v2
     careless_whisper_chunk_size_ms: 300
