@@ -10,6 +10,7 @@ import types
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, final
 
 import torch
@@ -39,6 +40,18 @@ class CarelessWhisperFrontend:
     n_samples: int
     hop_length: int
     n_mels: int
+
+
+@dataclass
+class StreamingSTState:
+    past_key_values: Any | None = None
+
+
+@dataclass
+class CarelessWhisperEncoderCacheState:
+    kv_cache: dict[Any, Tensor] = field(default_factory=dict)
+    hooks: list[Any] = field(default_factory=list)
+    encoder_output: Tensor | None = None
 
 
 @dataclass(kw_only=True)
@@ -300,6 +313,7 @@ class STModel(nn.Module):
         if cfg.do_sample:
             torch.manual_seed(cfg.seed)
 
+        generation_kwargs = _decode_generation_kwargs(cfg)
         outputs = self.llm.generate(
             inputs_embeds=wrapped_embeds,
             eos_token_id=[self.eos_token_id],
@@ -309,11 +323,9 @@ class STModel(nn.Module):
             num_beams=cfg.beam_num,
             do_sample=cfg.do_sample,
             min_length=cfg.min_length,
-            temperature=cfg.temperature,
-            top_p=cfg.top_p,
-            top_k=cfg.top_k,
             return_dict_in_generate=True,
             output_logits=True,
+            **generation_kwargs,
         )
 
         return outputs.sequences
@@ -321,7 +333,118 @@ class STModel(nn.Module):
     def decode(self, tokens: Tensor) -> list[str]:
         return self.llm_tokenizer.batch_decode(tokens, skip_special_tokens=True)
 
-    def encode_speech(self, waveforms: list[Tensor]) -> Tensor:
+    @torch.no_grad()
+    def init_streaming_state(
+        self,
+        *,
+        src_lang: str | None = None,
+        tgt_lang: str | None = None,
+    ) -> StreamingSTState:
+        src_lang = src_lang or self.config.src_lang
+        tgt_lang = tgt_lang or self.config.tgt_lang
+        system_messages, _ = self._render_streaming_messages(src_lang, tgt_lang)
+        state = StreamingSTState()
+
+        if not system_messages:
+            return state
+
+        tokenized = self.llm_tokenizer.apply_chat_template(
+            system_messages,
+            tokenize=True,
+            add_generation_prompt=False,
+            enable_thinking=False,
+            return_tensors="pt",
+        ).to(self.device)
+        if tokenized.numel() == 0:
+            return state
+
+        inputs_embeds = self.llm.get_input_embeddings()(tokenized)
+        outputs = self.llm(
+            inputs_embeds=inputs_embeds,
+            use_cache=True,
+            return_dict=True,
+        )
+        state.past_key_values = outputs.past_key_values
+
+        return state
+
+    @torch.no_grad()
+    def generate_streaming_turn(
+        self,
+        src_token: Tensor,
+        state: StreamingSTState,
+        *,
+        current_num_samples: int | None = None,
+        src_lang: str | None = None,
+        tgt_lang: str | None = None,
+        decode_config: DecodeConfig | None = None,
+        speech_encoder_cache_state: CarelessWhisperEncoderCacheState | None = None,
+    ) -> tuple[Tensor, StreamingSTState]:
+        src_lang = src_lang or self.config.src_lang
+        tgt_lang = tgt_lang or self.config.tgt_lang
+
+        if state.past_key_values is None:
+            state = self.init_streaming_state(src_lang=src_lang, tgt_lang=tgt_lang)
+
+        if current_num_samples is None:
+            current_num_samples = int(src_token.numel())
+        speech_embeds = self.forward_adaptor(
+            self.encode_speech_context(
+                [src_token],
+                current_num_samples,
+                encoder_cache_state=speech_encoder_cache_state,
+            )
+        )
+        turn_embeds = self._streaming_turn_embeds(speech_embeds, src_lang, tgt_lang)
+
+        cfg = decode_config or self.decode_config
+        stopping = StoppingCriteriaList([StopOnTokens([self.eos_token_id])])
+
+        if cfg.do_sample:
+            torch.manual_seed(cfg.seed)
+
+        generation_past_key_values = _expand_past_key_values_for_beams(
+            state.past_key_values, cfg.beam_num
+        )
+        generation_kwargs = _decode_generation_kwargs(cfg)
+        outputs = self.llm.generate(
+            inputs_embeds=turn_embeds,
+            attention_mask=_cache_attention_mask(
+                generation_past_key_values, turn_embeds.size(1), self.device
+            ),
+            cache_position=_cache_position(
+                generation_past_key_values, turn_embeds.size(1), self.device
+            ),
+            past_key_values=generation_past_key_values,
+            eos_token_id=[self.eos_token_id],
+            pad_token_id=self.llm_tokenizer.pad_token_id,
+            stopping_criteria=stopping,
+            max_new_tokens=cfg.max_new_tokens,
+            num_beams=cfg.beam_num,
+            do_sample=cfg.do_sample,
+            min_length=cfg.min_length,
+            return_dict_in_generate=True,
+            output_logits=True,
+            use_cache=True,
+            **generation_kwargs,
+        )
+
+        next_state = StreamingSTState(past_key_values=state.past_key_values)
+        self._append_embeds_to_streaming_state(next_state, turn_embeds)
+        self._append_token_ids_to_streaming_state(next_state, outputs.sequences)
+        self._append_text_to_streaming_state(next_state, "\n")
+
+        return outputs.sequences, next_state
+
+    def encode_speech(
+        self,
+        waveforms: list[Tensor],
+        *,
+        encoder_cache_state: CarelessWhisperEncoderCacheState | None = None,
+    ) -> Tensor:
+        if encoder_cache_state is not None:
+            return self.encode_speech_cached(waveforms, encoder_cache_state)
+
         features, feature_lens = self.extract_features(waveforms)
 
         if self.dtype == torch.float16:
@@ -338,6 +461,148 @@ class STModel(nn.Module):
         )
 
         return encoder_output[:, :max_len, :]
+
+    def encode_speech_context(
+        self,
+        waveforms: list[Tensor],
+        current_num_samples: int,
+        *,
+        encoder_cache_state: CarelessWhisperEncoderCacheState | None = None,
+    ) -> Tensor:
+        if encoder_cache_state is not None:
+            return self.encode_speech_context_cached(
+                waveforms,
+                current_num_samples,
+                encoder_cache_state,
+            )
+
+        encoder_output = self.encode_speech(waveforms)
+        current_len = max(
+            1, math.ceil(current_num_samples / (self.processor.hop_length * 2))
+        )
+        current_len = min(current_len, encoder_output.size(1))
+
+        return encoder_output[:, -current_len:, :]
+
+    def init_speech_encoder_cache_state(self) -> CarelessWhisperEncoderCacheState:
+        state = CarelessWhisperEncoderCacheState()
+        audio_ctx = int(self.audio_encoder.positional_embedding.size(0))
+
+        def save_to_cache(module: nn.Module, _: object, output: Tensor) -> Tensor:
+            if module not in state.kv_cache or output.shape[1] > audio_ctx:
+                state.kv_cache[module] = output
+            else:
+                state.kv_cache[module] = torch.cat(
+                    [state.kv_cache[module], output], dim=1
+                ).detach()
+
+            return state.kv_cache[module]
+
+        for module in self.audio_encoder.modules():
+            if _is_kv_cache_attention_module(module):
+                state.hooks.append(module.key.register_forward_hook(save_to_cache))
+                state.hooks.append(module.value.register_forward_hook(save_to_cache))
+
+        return state
+
+    def clear_speech_encoder_cache_state(
+        self, state: CarelessWhisperEncoderCacheState | None
+    ) -> None:
+        if state is None:
+            return
+
+        for hook in state.hooks:
+            hook.remove()
+
+        state.hooks.clear()
+        state.kv_cache.clear()
+        state.encoder_output = None
+
+    def encode_speech_cached(
+        self,
+        waveforms: list[Tensor],
+        state: CarelessWhisperEncoderCacheState,
+    ) -> Tensor:
+        if len(waveforms) != 1:
+            raise ValueError("Cached CarelessWhisper streaming encoding requires batch size 1.")
+        if not state.hooks:
+            return self.encode_speech(waveforms)
+
+        features, feature_lens = self.extract_features(waveforms)
+
+        if self.dtype == torch.float16:
+            features = features.half()
+        elif self.dtype == torch.bfloat16:
+            features = features.bfloat16()
+
+        target_len = int(feature_lens.max().item())
+        target_len = max(1, min(target_len, features.size(-1) // 2))
+
+        previous_stream_mode = getattr(self.audio_encoder, "use_stream", None)
+        previous_gran = getattr(self.audio_encoder, "gran", None)
+        previous_extra_gran_blocks = getattr(
+            self.audio_encoder, "extra_gran_blocks", None
+        )
+        if hasattr(self.audio_encoder, "_use_stream"):
+            self.audio_encoder._use_stream(True)
+
+        try:
+            while _cached_encoder_output_len(state) < target_len:
+                before_len = _cached_encoder_output_len(state)
+                remaining_len = target_len - before_len
+                if previous_gran is not None:
+                    self.audio_encoder.gran = min(int(previous_gran), remaining_len)
+                if (
+                    previous_gran is not None
+                    and previous_extra_gran_blocks is not None
+                    and before_len == 0
+                    and self.audio_encoder.gran * (1 + int(previous_extra_gran_blocks))
+                    > remaining_len
+                ):
+                    self.audio_encoder.extra_gran_blocks = 0
+
+                encoder_output = self.audio_encoder(
+                    features,
+                    kv_cache=state.kv_cache,
+                    mask=None,
+                )
+                if encoder_output.size(1) == 0:
+                    break
+
+                state.encoder_output = (
+                    encoder_output
+                    if state.encoder_output is None
+                    else torch.cat([state.encoder_output, encoder_output], dim=1)
+                )
+
+                if _cached_encoder_output_len(state) <= before_len:
+                    break
+        finally:
+            if previous_stream_mode is not None and hasattr(self.audio_encoder, "_use_stream"):
+                self.audio_encoder._use_stream(bool(previous_stream_mode))
+            if previous_gran is not None:
+                self.audio_encoder.gran = previous_gran
+            if previous_extra_gran_blocks is not None:
+                self.audio_encoder.extra_gran_blocks = previous_extra_gran_blocks
+
+        if state.encoder_output is None:
+            raise RuntimeError("CarelessWhisper encoder KV cache produced no output.")
+
+        return state.encoder_output[:, :target_len]
+
+    def encode_speech_context_cached(
+        self,
+        waveforms: list[Tensor],
+        current_num_samples: int,
+        state: CarelessWhisperEncoderCacheState,
+    ) -> Tensor:
+        encoder_output = self.encode_speech_cached(waveforms, state)
+        current_len = max(
+            1, math.ceil(current_num_samples / (self.processor.hop_length * 2))
+        )
+        current_len = min(current_len, encoder_output.size(1))
+
+        return encoder_output[:, -current_len:, :]
 
     def extract_features(self, waveforms: list[Tensor]) -> tuple[Tensor, Tensor]:
         mels = []
@@ -399,6 +664,113 @@ class STModel(nn.Module):
             sequences.append(torch.cat([before, speech_embeds[row_idx], after], dim=0))
 
         return nn.utils.rnn.pad_sequence(sequences, batch_first=True, padding_value=0.0)
+
+    def _streaming_turn_embeds(
+        self,
+        speech_embeds: Tensor,
+        src_lang: str,
+        tgt_lang: str,
+    ) -> Tensor:
+        system_messages, user_message = self._render_streaming_messages(src_lang, tgt_lang)
+        if user_message is None:
+            raise ValueError(
+                f"Streaming prompt must contain one user message with {AUDIO_PLACEHOLDER_TOKEN}."
+            )
+
+        full_ids = self.llm_tokenizer.apply_chat_template(
+            [*system_messages, user_message],
+            tokenize=True,
+            add_generation_prompt=True,
+            enable_thinking=False,
+            return_tensors="pt",
+        ).to(self.device)
+        if full_ids.ndim == 2:
+            full_ids = full_ids[0]
+
+        if system_messages:
+            system_ids = self.llm_tokenizer.apply_chat_template(
+                system_messages,
+                tokenize=True,
+                add_generation_prompt=False,
+                enable_thinking=False,
+                return_tensors="pt",
+            ).to(self.device)
+            if system_ids.ndim == 2:
+                system_ids = system_ids[0]
+            if (
+                full_ids.numel() >= system_ids.numel()
+                and torch.equal(full_ids[: system_ids.numel()], system_ids)
+            ):
+                full_ids = full_ids[system_ids.numel() :]
+            else:
+                logger.warning("Could not strip cached system prompt from streaming turn.")
+
+        prompt_ids = full_ids.unsqueeze(0)
+        tokenized_prompt = SimpleNamespace(
+            input_ids=prompt_ids,
+            attention_mask=torch.ones_like(prompt_ids),
+        )
+
+        return self.wrap_prompt(speech_embeds, tokenized_prompt)
+
+    def _render_streaming_messages(
+        self, src_lang: str, tgt_lang: str
+    ) -> tuple[list[dict[str, str]], dict[str, str] | None]:
+        rendered = self._render_prompts([src_lang], [tgt_lang])[0]
+        system_messages = []
+        user_message = None
+
+        for message in rendered:
+            content = message["content"]
+            if isinstance(content, list):
+                content = "".join(content)
+
+            if AUDIO_PLACEHOLDER_TOKEN in content:
+                if user_message is not None:
+                    raise ValueError(
+                        f"Streaming prompt must contain exactly one {AUDIO_PLACEHOLDER_TOKEN} message."
+                    )
+                user_message = {**message, "content": content}
+            elif user_message is None:
+                system_messages.append({**message, "content": content})
+
+        return system_messages, user_message
+
+    def _append_text_to_streaming_state(
+        self, state: StreamingSTState, text: str
+    ) -> None:
+        token_ids = self.llm_tokenizer(
+            text,
+            add_special_tokens=False,
+            return_tensors="pt",
+        ).input_ids.to(self.device)
+        if token_ids.numel() == 0:
+            return
+
+        self._append_token_ids_to_streaming_state(state, token_ids)
+
+    def _append_token_ids_to_streaming_state(
+        self, state: StreamingSTState, token_ids: Tensor
+    ) -> None:
+        inputs_embeds = self.llm.get_input_embeddings()(token_ids)
+        self._append_embeds_to_streaming_state(state, inputs_embeds)
+
+    def _append_embeds_to_streaming_state(
+        self, state: StreamingSTState, inputs_embeds: Tensor
+    ) -> None:
+        outputs = self.llm(
+            inputs_embeds=inputs_embeds,
+            attention_mask=_cache_attention_mask(
+                state.past_key_values, inputs_embeds.size(1), self.device
+            ),
+            cache_position=_cache_position(
+                state.past_key_values, inputs_embeds.size(1), self.device
+            ),
+            past_key_values=state.past_key_values,
+            use_cache=True,
+            return_dict=True,
+        )
+        state.past_key_values = outputs.past_key_values
 
     def _build_llm_inputs(
         self,
@@ -584,6 +956,99 @@ def _module_parameter_dtype(module: nn.Module, fallback: torch.dtype) -> torch.d
     for parameter in module.parameters():
         return parameter.dtype
     return fallback
+
+
+def _is_kv_cache_attention_module(module: nn.Module) -> bool:
+    return all(hasattr(module, name) for name in ("query", "key", "value"))
+
+
+def _cached_encoder_output_len(state: CarelessWhisperEncoderCacheState) -> int:
+    if state.encoder_output is None:
+        return 0
+
+    return int(state.encoder_output.size(1))
+
+
+def _decode_generation_kwargs(cfg: DecodeConfig) -> dict[str, object]:
+    kwargs: dict[str, object] = {}
+    if cfg.do_sample:
+        kwargs["temperature"] = cfg.temperature
+        if cfg.top_p is not None:
+            kwargs["top_p"] = cfg.top_p
+        if cfg.top_k is not None:
+            kwargs["top_k"] = cfg.top_k
+
+    return kwargs
+
+
+def _expand_past_key_values_for_beams(
+    past_key_values: Any | None, beam_num: int
+) -> Any | None:
+    if past_key_values is None or beam_num <= 1:
+        return past_key_values
+
+    if hasattr(past_key_values, "batch_repeat_interleave"):
+        expanded = copy.deepcopy(past_key_values)
+        expanded.batch_repeat_interleave(beam_num)
+        return expanded
+
+    if isinstance(past_key_values, tuple):
+        return tuple(_repeat_cache_layer_for_beams(layer, beam_num) for layer in past_key_values)
+
+    logger.warning(
+        "Cannot expand past_key_values of type %s for beam search; generation may fail.",
+        type(past_key_values).__name__,
+    )
+    return past_key_values
+
+
+def _repeat_cache_layer_for_beams(layer: Any, beam_num: int) -> Any:
+    if isinstance(layer, Tensor):
+        return layer.repeat_interleave(beam_num, dim=0)
+    if isinstance(layer, tuple):
+        return tuple(_repeat_cache_layer_for_beams(item, beam_num) for item in layer)
+    if isinstance(layer, list):
+        return [_repeat_cache_layer_for_beams(item, beam_num) for item in layer]
+    if isinstance(layer, dict):
+        return {
+            key: _repeat_cache_layer_for_beams(value, beam_num)
+            for key, value in layer.items()
+        }
+
+    return layer
+
+
+def _cache_attention_mask(
+    past_key_values: Any | None,
+    current_len: int,
+    device: torch.device,
+) -> Tensor:
+    past_len = _past_key_values_len(past_key_values)
+    return torch.ones((1, past_len + current_len), dtype=torch.long, device=device)
+
+
+def _cache_position(
+    past_key_values: Any | None,
+    current_len: int,
+    device: torch.device,
+) -> Tensor:
+    past_len = _past_key_values_len(past_key_values)
+    return torch.arange(past_len, past_len + current_len, dtype=torch.long, device=device)
+
+
+def _past_key_values_len(past_key_values: Any | None) -> int:
+    if past_key_values is None:
+        return 0
+
+    if hasattr(past_key_values, "get_seq_length"):
+        return int(past_key_values.get_seq_length())
+
+    if isinstance(past_key_values, tuple) and past_key_values:
+        first_layer = past_key_values[0]
+        if isinstance(first_layer, tuple) and first_layer:
+            return int(first_layer[0].shape[-2])
+
+    return 0
 
 
 def _import_careless_whisper(source_dir: Path) -> Any:

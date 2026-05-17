@@ -19,6 +19,7 @@ uv pip install \
   "numpy<2.0" \
   "unbabel-comet>=2.2.0" \
   "pytorch-lightning>=2.0,<3" \
+  entmax \
   lightning-utilities \
   torchmetrics \
   jsonargparse \

@@ -31,6 +31,7 @@ data
 data/
 checkpoints/
 outputs/
+exp_results/
 runs/
 wandb/
 lightning_logs/
