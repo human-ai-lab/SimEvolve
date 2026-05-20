@@ -44,12 +44,14 @@ model:
 dataset:
   family: st_train
   config_overrides:
-    # Directory containing train_st.tsv and dev_st.tsv.
+    # Directory containing split manifests such as train_st.tsv/dev_st.tsv or train.jsonl/dev.jsonl.
     manifest_root: /path/to/data/en-de
-    # If audio paths in TSV are relative, they are resolved under audio_root.
+    # If audio paths in manifests are relative, they are resolved under audio_root.
     audio_root: /path/to/data/en-de
+    # auto checks both TSV and JSONL. Set jsonl for MuST-C-style manifests.
+    manifest_format: auto
     # For multilingual training, point this to a TSV source list with columns:
-    # dataset, src_lang, tgt_lang, manifest_root, audio_root, train_split, valid_split.
+    # dataset, src_lang, tgt_lang, manifest_root, audio_root, train_split, valid_split, manifest_format.
     manifest_list: null
     splits: train_st
     default_train_split: train_st
