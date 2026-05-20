@@ -10,7 +10,8 @@ Example:
   zsh src/stream_eval/eval_naive_dialogue.sh en zh 0 stream_eval_acl checkpoints/covost/st_backbone_covost/ws_2.f3820fc3/checkpoints/step_6000
 
 Environment overrides:
-  CHUNK_SIZE=0.3
+  CHUNK_SIZES="0.5 1.0 2.0 3.0 4.0 5.0"
+  # Or set CHUNK_SIZE=1.0 to run one chunk size.
   MAX_SPEECH_CONTEXT_SECONDS=30.0
   BEAM_SIZE=4
   MODEL_CONFIG=src/st_backbone/config.yaml
@@ -39,7 +40,13 @@ eval_data_name=$4
 ckpt_path=${5:-${CKPT_PATH:-}}
 output_name=${6:-}
 
-chunk_size=${CHUNK_SIZE:-0.3}
+if [[ -n "${CHUNK_SIZES:-}" ]]; then
+    chunk_sizes=("${(@s: :)CHUNK_SIZES}")
+elif [[ -n "${CHUNK_SIZE:-}" ]]; then
+    chunk_sizes=("${CHUNK_SIZE}")
+else
+    chunk_sizes=(0.5 1.0 2.0 3.0 4.0 5.0)
+fi
 max_speech_context_seconds=${MAX_SPEECH_CONTEXT_SECONDS:-30.0}
 beam_size=${BEAM_SIZE:-4}
 model_config=${MODEL_CONFIG:-${ROOT_PATH}/src/st_backbone/config.yaml}
@@ -81,12 +88,11 @@ src_list=${eval_data_path}/src_segments.txt
 ref_list=${eval_data_path}/tgt_segments.txt
 audio_definition=${eval_data_path}/acl6060.yaml
 
-if [[ -z "${output_name}" ]]; then
-    output_name=chunk${chunk_size}
-fi
-
-out_path=${exp_root}/${src_lang}-${tgt_lang}/${processor_name}/${output_name}
-mkdir -p "${out_path}"
+run_one_chunk() {
+    local chunk_size=$1
+    local chunk_output_name=${output_name:-chunk${chunk_size}}
+    local out_path=${exp_root}/${src_lang}-${tgt_lang}/${chunk_output_name}/chunk${chunk_size}
+    mkdir -p "${out_path}"
 
 for required_file in "${base_config}" "${model_config}" "${inference_prompt}" "${wav_list}" "${src_list}" "${ref_list}" "${audio_definition}"; do
     if [[ ! -f "${required_file}" ]]; then
@@ -115,7 +121,7 @@ export INFERENCE_PROMPT=${inference_prompt}
 export CKPT_PATH=${ckpt_path}
 export LATENCY_UNIT=${latency_unit}
 
-runtime_config=${out_path}/${output_name}.processor.yaml
+runtime_config=${out_path}/${chunk_output_name}.processor.yaml
 python - "${base_config}" "${runtime_config}" <<'PY'
 import os
 import sys
@@ -150,12 +156,12 @@ with open(runtime_config, "w", encoding="utf-8") as f:
     yaml.safe_dump(config, f, sort_keys=False, allow_unicode=True)
 PY
 
-metrics_log=${out_path}/${output_name}.jsonl
-latency_log=${out_path}/${output_name}.latency.log
-bleu_log=${out_path}/${output_name}.bleu.log
-stats_log=${out_path}/${output_name}.stats.log
-comet_log=${out_path}/${output_name}.comet.log
-runtime_wav_list=${out_path}/${output_name}.wav_list.txt
+metrics_log=${out_path}/${chunk_output_name}.jsonl
+latency_log=${out_path}/${chunk_output_name}.latency.log
+bleu_log=${out_path}/${chunk_output_name}.bleu.log
+stats_log=${out_path}/${chunk_output_name}.stats.log
+comet_log=${out_path}/${chunk_output_name}.comet.log
+runtime_wav_list=${out_path}/${chunk_output_name}.wav_list.txt
 
 # SimulStream 0.3.0 resolves every wav-list entry relative to the list file
 # directory, even when the entry is already absolute. Keep the source manifest
@@ -204,12 +210,17 @@ echo "wav_list=${runtime_wav_list}"
 echo "output=${out_path}"
 
 echo "Step 1: Inference"
-# uv run simulstream_inference \
-#     --speech-processor-config "${runtime_config}" \
-#     --wav-list-file "${runtime_wav_list}" \
-#     --tgt-lang "${tgt_lang}" \
-#     --src-lang "${src_lang}" \
-#     --metrics-log-file "${metrics_log}"
+uv run simulstream_inference \
+    --speech-processor-config "${runtime_config}" \
+    --wav-list-file "${runtime_wav_list}" \
+    --tgt-lang "${tgt_lang}" \
+    --src-lang "${src_lang}" \
+    --metrics-log-file "${metrics_log}"
+
+if [[ ! -s "${metrics_log}" ]]; then
+    echo "Inference did not create a non-empty metrics log: ${metrics_log}" >&2
+    exit 1
+fi
 
 python - "${metrics_log}" <<'PY'
 import json
@@ -229,13 +240,13 @@ tmp_path.replace(path)
 PY
 
 echo "Step 2: Latency"
-# uv run simulstream_score_latency \
-#     --scorer stream_laal \
-#     --eval-config "${runtime_config}" \
-#     --log-file "${metrics_log}" \
-#     --reference "${ref_list}" \
-#     --audio-definition "${audio_definition}" \
-#     --latency-unit "${latency_unit}" > "${latency_log}" 2>&1
+uv run simulstream_score_latency \
+    --scorer stream_laal \
+    --eval-config "${runtime_config}" \
+    --log-file "${metrics_log}" \
+    --reference "${ref_list}" \
+    --audio-definition "${audio_definition}" \
+    --latency-unit "${latency_unit}" > "${latency_log}" 2>&1
 
 echo "Step 3: BLEU quality"
 shim_dir=${out_path}/_quality_shim
@@ -249,14 +260,14 @@ def load_from_checkpoint(*args, **kwargs):
     raise RuntimeError("COMET is not installed in this SwiftST environment.")
 PY
 
-# PYTHONPATH=${shim_dir}:${PYTHONPATH} uv run simulstream_score_quality \
-#     --scorer sacrebleu \
-#     --eval-config "${runtime_config}" \
-#     --log-file "${metrics_log}" \
-#     --references "${ref_list}" \
-#     --audio-definition "${audio_definition}" \
-#     --latency-unit "${latency_unit}" \
-#     --tokenizer "${sacrebleu_tokenizer}" > "${bleu_log}" 2>&1
+PYTHONPATH=${shim_dir}:${PYTHONPATH} uv run simulstream_score_quality \
+    --scorer sacrebleu \
+    --eval-config "${runtime_config}" \
+    --log-file "${metrics_log}" \
+    --references "${ref_list}" \
+    --audio-definition "${audio_definition}" \
+    --latency-unit "${latency_unit}" \
+    --tokenizer "${sacrebleu_tokenizer}" > "${bleu_log}" 2>&1
 
 if [[ "${run_comet}" == "1" ]]; then
     if [[ ! -x "${comet_python}" ]]; then
@@ -290,3 +301,8 @@ echo "  latency: ${latency_log}"
 echo "  BLEU:    ${bleu_log}"
 echo "  COMET:   ${comet_log}"
 echo "  stats:   ${stats_log}"
+}
+
+for chunk_size in "${chunk_sizes[@]}"; do
+    run_one_chunk "${chunk_size}"
+done

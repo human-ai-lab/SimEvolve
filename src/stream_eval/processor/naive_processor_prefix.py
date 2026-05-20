@@ -8,11 +8,13 @@ import torch
 from transformers import StoppingCriteriaList
 
 from simulstream.server.speech_processors import SAMPLE_RATE
-from simulstream.server.speech_processors.incremental_output import IncrementalOutput
+from simulstream.server.speech_processors.incremental_output import (
+    IncrementalOutput,
+)
 
 from st_backbone.model import StopOnTokens, _decode_generation_kwargs
-from stream_eval.processor.naive_processor_dialogue import (
-    SwiftSTChunkProcessor as DialogueSwiftSTChunkProcessor,
+from stream_eval.processor.base_processor import (
+    BaseSwiftSTChunkProcessor,
     _empty_output,
     _normalize_incremental_text,
 )
@@ -20,8 +22,8 @@ from stream_eval.processor.naive_processor_dialogue import (
 logger = logging.getLogger(__name__)
 
 
-class SwiftSTChunkProcessor(DialogueSwiftSTChunkProcessor):
-    """Chunk processor that decodes from one full speech prompt plus assistant prefix.
+class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
+    """Decode from one full speech prompt plus assistant prefix.
 
     Unlike ``naive_processor_dialogue``, this processor does not keep an LLM
     multi-turn KV cache. For every incoming chunk, it concatenates the current
@@ -42,11 +44,17 @@ class SwiftSTChunkProcessor(DialogueSwiftSTChunkProcessor):
         if waveform.size == 0:
             return _empty_output()
 
-        audio = torch.from_numpy(np.asarray(waveform, dtype=np.float32)).to(self._device)
+        audio = torch.from_numpy(
+            np.asarray(waveform, dtype=np.float32),
+        ).to(self._device)
         chunk_seconds = float(audio.numel()) / SAMPLE_RATE
-        if self._speech_context_seconds + chunk_seconds > self.max_speech_context_seconds:
+        if (
+            self._speech_context_seconds + chunk_seconds
+            > self.max_speech_context_seconds
+        ):
             logger.debug(
-                "Resetting SwiftST prefix prompt after %.3f seconds of speech context.",
+                "Resetting SwiftST prefix prompt after %.3f seconds of "
+                "speech context.",
                 self._speech_context_seconds,
             )
             self._reset_prompt_context()
@@ -90,7 +98,10 @@ class SwiftSTChunkProcessor(DialogueSwiftSTChunkProcessor):
         self._history_text.clear()
 
     @torch.no_grad()
-    def _generate_continuation(self, speech_audio: torch.Tensor) -> torch.Tensor:
+    def _generate_continuation(
+        self,
+        speech_audio: torch.Tensor,
+    ) -> torch.Tensor:
         if self._model is None:
             raise RuntimeError("SwiftST model is not loaded.")
 
@@ -100,7 +111,10 @@ class SwiftSTChunkProcessor(DialogueSwiftSTChunkProcessor):
                 encoder_cache_state=self._speech_encoder_cache_state,
             )
         )
-        prompts = self._model._render_prompts([self.source_language], [self.target_language])
+        prompts = self._model._render_prompts(
+            [self.source_language],
+            [self.target_language],
+        )
         tokenized = self._model._tokenize_prompts(prompts)
         wrapped_embeds = self._model.wrap_prompt(speech_embeds, tokenized)
 
@@ -112,11 +126,18 @@ class SwiftSTChunkProcessor(DialogueSwiftSTChunkProcessor):
                 return_tensors="pt",
             ).input_ids.to(self._model.device)
             if prefix_ids.numel() > 0:
-                prefix_embeds = self._model.llm.get_input_embeddings()(prefix_ids)
-                wrapped_embeds = torch.cat([wrapped_embeds, prefix_embeds], dim=1)
+                prefix_embeds = self._model.llm.get_input_embeddings()(
+                    prefix_ids,
+                )
+                wrapped_embeds = torch.cat(
+                    [wrapped_embeds, prefix_embeds],
+                    dim=1,
+                )
 
         cfg = self._decode_config or self._model.decode_config
-        stopping = StoppingCriteriaList([StopOnTokens([self._model.eos_token_id])])
+        stopping = StoppingCriteriaList(
+            [StopOnTokens([self._model.eos_token_id])],
+        )
 
         if cfg.do_sample:
             torch.manual_seed(cfg.seed)
@@ -154,4 +175,6 @@ class SwiftSTChunkProcessor(DialogueSwiftSTChunkProcessor):
             if self._model is None:
                 raise RuntimeError("SwiftST model is not loaded.")
 
-            self._speech_encoder_cache_state = self._model.init_speech_encoder_cache_state()
+            self._speech_encoder_cache_state = (
+                self._model.init_speech_encoder_cache_state()
+            )

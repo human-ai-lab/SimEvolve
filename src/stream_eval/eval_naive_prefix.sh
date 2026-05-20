@@ -9,9 +9,10 @@ Usage:
 Example:
   zsh src/stream_eval/eval_naive_prefix.sh en zh 0 stream_eval_acl checkpoints/covost/st_backbone_covost/ws_2.f3820fc3/checkpoints/step_6000
 
-Environment overrides are the same as eval_naive_dialogue.sh. BASE_CONFIG
-defaults to src/stream_eval/config/naive_processor_prefix.yaml, and
-PROCESSOR_NAME defaults to SwiftST-naive-prefix.
+Environment overrides are the same as eval_naive_dialogue.sh, including
+CHUNK_SIZES="0.5 1.0 2.0 3.0 4.0 5.0". BASE_CONFIG defaults to
+src/stream_eval/config/naive_processor_prefix.yaml, and PROCESSOR_NAME
+defaults to SwiftST-naive-prefix.
 EOF
 }
 
@@ -31,8 +32,7 @@ if [[ $# -lt 6 && -z "${6:-}" ]]; then
 fi
 
 if [[ $# -lt 6 && -n "${OUTPUT_SUFFIX:-}" ]]; then
-    chunk_size=${CHUNK_SIZE:-0.3}
-    exec zsh "${SCRIPT_DIR}/eval_naive_dialogue.sh" "$1" "$2" "$3" "$4" "${5:-${CKPT_PATH:-}}" "chunk${chunk_size}-${OUTPUT_SUFFIX}"
+    exec zsh "${SCRIPT_DIR}/eval_naive_dialogue.sh" "$1" "$2" "$3" "$4" "${5:-${CKPT_PATH:-}}" "${OUTPUT_SUFFIX}"
 fi
 
 exec zsh "${SCRIPT_DIR}/eval_naive_dialogue.sh" "$@"
