@@ -762,3 +762,268 @@ def _should_validate(dataset: STTrainDataset | None, cfg: dict[str, Any], step: 
         return False
     every = int(cfg.get("validation", {}).get("every_steps", 0))
     return every > 0 and step % every == 0
+
+
+# Offline full-utterance GRPO rollout utilities.
+@dataclass
+class OfflineRollout:
+    sample: dict[str, Any]
+    generated_ids: list[Tensor]
+    old_log_probs: Tensor
+    ref_log_probs: Tensor | None
+    reward: float
+    advantage: float
+    hypothesis: str
+
+
+def collect_offline_rollouts(
+    model: STModel,
+    ref_model: STModel | None,
+    dataset: STTrainDataset,
+    samples: list[dict[str, Any]],
+    reward_scorer: RewardScorer,
+    cfg: dict[str, Any],
+    step: int,
+    *,
+    progress: Any | None = None,
+) -> list[OfflineRollout]:
+    model.eval()
+    group_size = int(cfg["rollout"].get("group_size", 4))
+    log_progress = bool(cfg.get("output", {}).get("log_rollout_progress", False))
+    rollout_started_at = time.monotonic()
+    all_rollouts: list[OfflineRollout] = []
+    groups: list[list[OfflineRollout]] = []
+
+    for sample_idx, sample in enumerate(samples):
+        sample_started_at = time.monotonic()
+        prepared = dataset._prepare_example(sample)
+        lang_pair = f"{prepared['src_lang']}-{prepared['tgt_lang']}"
+        _set_progress_postfix(
+            progress,
+            phase="offline_generate",
+            sample=sample_idx + 1,
+            samples=len(samples),
+            lang=lang_pair,
+            candidates=group_size,
+        )
+        if log_progress:
+            logger.info(
+                "offline rollout step=%d sample=%d/%d id=%s lang=%s frames=%d candidates=%d",
+                step,
+                sample_idx + 1,
+                len(samples),
+                prepared.get("id", ""),
+                lang_pair,
+                int(prepared.get("source_len", 0)),
+                group_size,
+            )
+
+        decode_cfg = _make_decode_config(cfg, seed=step * 1009 + sample_idx)
+        generated_group = offline_generate_group(model, prepared, decode_cfg, group_size=group_size)
+        group: list[OfflineRollout] = []
+        for group_idx, (token_ids, hypothesis) in enumerate(generated_group):
+            if log_progress:
+                logger.info(
+                    "offline rollout step=%d sample=%d/%d candidate=%d/%d tokens=%d hyp_len=%d",
+                    step,
+                    sample_idx + 1,
+                    len(samples),
+                    group_idx + 1,
+                    group_size,
+                    int(token_ids.numel()),
+                    _text_len(hypothesis, prepared["tgt_lang"]),
+                )
+            group.append(
+                OfflineRollout(
+                    sample=prepared,
+                    generated_ids=[token_ids],
+                    old_log_probs=torch.empty(0),
+                    ref_log_probs=None,
+                    reward=0.0,
+                    advantage=0.0,
+                    hypothesis=hypothesis,
+                )
+            )
+
+        groups.append(group)
+        all_rollouts.extend(group)
+        if log_progress:
+            logger.info(
+                "offline rollout step=%d sample=%d/%d done elapsed=%.1fs",
+                step,
+                sample_idx + 1,
+                len(samples),
+                time.monotonic() - sample_started_at,
+            )
+
+    _set_progress_postfix(progress, phase="offline_logprob", rollouts=len(all_rollouts))
+    _refresh_offline_rollout_log_probs(model, ref_model, all_rollouts, cfg)
+
+    _set_progress_postfix(progress, phase="offline_reward", rollouts=len(all_rollouts))
+    rewards = reward_scorer.score_rollouts(all_rollouts)
+    for rollout, reward in zip(all_rollouts, rewards):
+        rollout.reward = reward
+
+    for group in groups:
+        assign_group_advantages(group, cfg)
+
+    if log_progress:
+        logger.info("offline rollout step=%d complete rollouts=%d elapsed=%.1fs", step, len(all_rollouts), time.monotonic() - rollout_started_at)
+    _set_policy_train_mode(model)
+    return all_rollouts
+
+
+@torch.no_grad()
+def offline_generate_group(
+    model: STModel,
+    prepared: dict[str, Any],
+    decode_cfg: DecodeConfig,
+    *,
+    group_size: int,
+) -> list[tuple[Tensor, str]]:
+    group_size = max(1, int(group_size))
+    source = prepared["source"]
+    sources = [source for _ in range(group_size)]
+    src_langs = [prepared["src_lang"] for _ in range(group_size)]
+    tgt_langs = [prepared["tgt_lang"] for _ in range(group_size)]
+
+    tokens = model.generate(
+        sources,
+        src_langs=src_langs,
+        tgt_langs=tgt_langs,
+        decode_config=decode_cfg,
+    ).detach().cpu()
+
+    results: list[tuple[Tensor, str]] = []
+    for row in tokens:
+        ids = _trim_generated_ids(model, row.view(-1))
+        hypothesis = _normalize_text(model.decode(ids.unsqueeze(0))[0], prepared["tgt_lang"])
+        results.append((ids, hypothesis))
+    return results
+
+
+def _trim_generated_ids(model: STModel, token_ids: Tensor) -> Tensor:
+    token_ids = token_ids.detach().cpu().view(-1)
+    pad_id = model.llm_tokenizer.pad_token_id
+    eos_id = model.eos_token_id
+    kept: list[int] = []
+    for token_id in token_ids.tolist():
+        token = int(token_id)
+        if token == eos_id:
+            kept.append(token)
+            break
+        if pad_id is not None and token == int(pad_id):
+            continue
+        kept.append(token)
+    return torch.tensor(kept, dtype=torch.long)
+
+
+def _refresh_offline_rollout_log_probs(
+    model: STModel,
+    ref_model: STModel | None,
+    rollouts: list[OfflineRollout],
+    cfg: dict[str, Any],
+) -> None:
+    logprob_micro_batch_size = max(1, int(cfg["grpo"].get("logprob_micro_batch_size", 4)))
+    with torch.no_grad():
+        for batch_start in range(0, len(rollouts), logprob_micro_batch_size):
+            batch = rollouts[batch_start : batch_start + logprob_micro_batch_size]
+            old_log_probs = batched_offline_sequence_log_probs(model, batch, cfg)
+            for rollout, log_probs in zip(batch, old_log_probs):
+                rollout.old_log_probs = log_probs.detach().cpu()
+
+            if ref_model is not None:
+                ref_log_probs = batched_offline_sequence_log_probs(ref_model, batch, cfg)
+                for rollout, log_probs in zip(batch, ref_log_probs):
+                    rollout.ref_log_probs = log_probs.detach().cpu()
+
+
+def assign_group_advantages(group: list[OfflineRollout], cfg: dict[str, Any]) -> None:
+    rewards = torch.tensor([r.reward for r in group], dtype=torch.float32)
+    mean = rewards.mean()
+    std = rewards.std(unbiased=False)
+    eps = float(cfg["grpo"].get("advantage_eps", 1e-6))
+    advantages = (rewards - mean) / (std + eps)
+    for rollout, advantage in zip(group, advantages.tolist()):
+        rollout.advantage = float(advantage)
+
+
+def batched_offline_sequence_log_probs(
+    model: STModel,
+    rollouts: list[OfflineRollout],
+    cfg: dict[str, Any],
+) -> list[Tensor]:
+    sequences: list[Tensor] = []
+    target_positions: list[Tensor] = []
+    target_ids: list[Tensor] = []
+
+    for rollout in rollouts:
+        sequence, positions, ids = _build_offline_teacher_forcing_sequence(model, rollout)
+        sequences.append(sequence)
+        target_positions.append(positions)
+        target_ids.append(ids)
+
+    if not sequences:
+        return []
+
+    max_len = max(sequence.size(0) for sequence in sequences)
+    hidden_size = sequences[0].size(-1)
+    batch_size = len(sequences)
+    inputs_embeds = sequences[0].new_zeros((batch_size, max_len, hidden_size))
+    attention_mask = torch.zeros((batch_size, max_len), dtype=torch.long, device=model.device)
+
+    for index, sequence in enumerate(sequences):
+        seq_len = sequence.size(0)
+        inputs_embeds[index, :seq_len] = sequence
+        attention_mask[index, :seq_len] = 1
+
+    outputs = model.llm(
+        inputs_embeds=inputs_embeds,
+        attention_mask=attention_mask,
+        use_cache=False,
+        return_dict=True,
+    )
+
+    results: list[Tensor] = []
+    for index, (positions, ids) in enumerate(zip(target_positions, target_ids)):
+        if ids.numel() == 0:
+            results.append(torch.empty(0, device=model.device))
+            continue
+        logits = outputs.logits[index, positions.to(model.device), :]
+        log_probs = F.log_softmax(logits, dim=-1).gather(
+            -1,
+            ids.to(model.device).unsqueeze(-1),
+        ).squeeze(-1)
+        results.append(log_probs)
+
+    return results
+
+
+def _build_offline_teacher_forcing_sequence(
+    model: STModel,
+    rollout: OfflineRollout,
+) -> tuple[Tensor, Tensor, Tensor]:
+    sample = rollout.sample
+    token_ids = rollout.generated_ids[0].to(model.device).view(-1)
+    if token_ids.numel() == 0:
+        hidden_size = model.llm.get_input_embeddings().embedding_dim
+        return (
+            torch.empty((0, hidden_size), device=model.device),
+            torch.empty(0, dtype=torch.long),
+            torch.empty(0, dtype=torch.long, device=model.device),
+        )
+
+    speech_embeds = model.forward_adaptor(model.encode_speech([sample["source"].to(model.device)]))
+    prompts = model._render_prompts([sample["src_lang"]], [sample["tgt_lang"]])
+    tokenized = model._tokenize_prompts(prompts)
+    wrapped_embeds = model.wrap_prompt(speech_embeds, tokenized).squeeze(0)
+    token_embeds = model.llm.get_input_embeddings()(token_ids.view(1, -1)).squeeze(0)
+
+    sequence = torch.cat([wrapped_embeds, token_embeds], dim=0)
+    start = wrapped_embeds.size(0) - 1
+    positions = torch.arange(start, start + token_ids.numel(), dtype=torch.long)
+    return sequence, positions, token_ids
+
+
+def offline_rollout_num_tokens(rollout: OfflineRollout) -> int:
+    return sum(int(ids.numel()) for ids in rollout.generated_ids)

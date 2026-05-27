@@ -5,7 +5,7 @@ setopt err_exit nounset pipe_fail
 usage() {
   cat <<'USAGE'
 Usage:
-  uv run zsh src/rl_post/train_grpo.sh <grpo_device|cpu> <xcomet_device|none> <wandb_name> <train_split> <valid_split> <checkpoint> <source>...
+  uv run zsh src/rl_post/train_stream_grpo.sh <grpo_device|cpu> <xcomet_device|none> <wandb_name> <train_split> <valid_split> <checkpoint> <source>...
 
 Source format:
   <dataset>:<src_lang>-<tgt_lang>[:manifest_root[:audio_root[:train_split[:valid_split]]]]
@@ -28,14 +28,14 @@ Optional environment variables:
   MAX_NUM_FRAMES_PER_BATCH            Dynamic rollout source-frame budget. Default: 200000
   ROLLOUT_BATCH_SIZE                  Max utterances per rollout step. Default: 4
   GROUP_SIZE                          Candidates per utterance. Default: 6
-  MAX_STEPS                           Total optimizer update steps. Default: 4000
+  MAX_STEPS                           Total optimizer update steps. Default: 10000
   UPDATE_EPOCHS                       Default: 10
   LOGPROB_MICRO_BATCH_SIZE            Default: 4
-  USE_REFERENCE_MODEL                 Load reference model for KL. Default: true
+  USE_REFERENCE_MODEL                 Load reference model for KL. Default: false
   USE_KL                              Apply KL penalty. Default: same as USE_REFERENCE_MODEL
   KL_COEF                             Default: 0.02, ignored when USE_KL=false or USE_REFERENCE_MODEL=false
-  LR                                  Default: 1.0e-5
-  VALIDATE_EVERY_N_STEPS              Default: 500
+  LR                                  Default: 1.0e-6
+  VALIDATE_EVERY_N_STEPS              Default: 400
   VALIDATION_NUM_SAMPLES              Default: 1000
   RESUME_MODE                         allow, never, or require. Default: allow
   RESUME_FROM                         Optional checkpoint dir or training_state.pt path. Default: auto
@@ -65,12 +65,12 @@ WANDB_PROJECT="${WANDB_PROJECT:-SwiftST}"
 SAMPLING_ALPHA="${SAMPLING_ALPHA:-0.5}"
 SAMPLING_UNIT="${SAMPLING_UNIT:-lang_pair}"
 MAX_NUM_FRAMES_PER_BATCH="${MAX_NUM_FRAMES_PER_BATCH:-400000}"
-ROLLOUT_BATCH_SIZE="${ROLLOUT_BATCH_SIZE:-12}"
+ROLLOUT_BATCH_SIZE="${ROLLOUT_BATCH_SIZE:-8}"
 GROUP_SIZE="${GROUP_SIZE:-6}"
-MAX_STEPS="${MAX_STEPS:-4000}"
+MAX_STEPS="${MAX_STEPS:-10000}"
 UPDATE_EPOCHS="${UPDATE_EPOCHS:-10}"
 LOGPROB_MICRO_BATCH_SIZE="${LOGPROB_MICRO_BATCH_SIZE:-4}"
-USE_REFERENCE_MODEL="${USE_REFERENCE_MODEL:-true}"
+USE_REFERENCE_MODEL="${USE_REFERENCE_MODEL:-false}"
 USE_KL="${USE_KL:-${USE_REFERENCE_MODEL}}"
 if [[ "${USE_REFERENCE_MODEL}" != "true" ]]; then
   USE_KL="false"
@@ -80,8 +80,8 @@ EFFECTIVE_KL_COEF="${KL_COEF}"
 if [[ "${USE_KL}" != "true" ]]; then
   EFFECTIVE_KL_COEF="0.0"
 fi
-LR="${LR:-1.0e-5}"
-VALIDATE_EVERY_N_STEPS="${VALIDATE_EVERY_N_STEPS:-100}"
+LR="${LR:-1.0e-6}"
+VALIDATE_EVERY_N_STEPS="${VALIDATE_EVERY_N_STEPS:-400}"
 VALIDATION_NUM_SAMPLES="${VALIDATION_NUM_SAMPLES:-1000}"
 RESUME_MODE="${RESUME_MODE:-allow}"
 RESUME_FROM="${RESUME_FROM:-}"
@@ -94,6 +94,34 @@ COMET_REQUEST_SIZE="${COMET_REQUEST_SIZE:-128}"
 WANDB_ENABLED="${WANDB_ENABLED:-true}"
 export WANDB_MODE="${WANDB_MODE:-online}"
 
+default_manifest_root() {
+  local dataset="$1"
+  local lang_pair="$2"
+  local candidates
+
+  case "${dataset}" in
+    must-c|mustc)
+      candidates=(
+        "${DATA_ROOT}/mustc/${lang_pair}"
+        "${DATA_ROOT}/must-c/${lang_pair}"
+      )
+      ;;
+    *)
+      candidates=("${DATA_ROOT}/${dataset}/${lang_pair}")
+      ;;
+  esac
+
+  local candidate
+  for candidate in "${candidates[@]}"; do
+    if [[ -e "${candidate}" ]]; then
+      print -r -- "${candidate}"
+      return
+    fi
+  done
+
+  print -r -- "${candidates[1]}"
+}
+
 mkdir -p "${OUTPUT_DIR}"
 {
   print -r -- $'dataset\tsrc_lang\ttgt_lang\tmanifest_root\taudio_root\ttrain_split\tvalid_split'
@@ -104,7 +132,7 @@ mkdir -p "${OUTPUT_DIR}"
     src_tgt=("${(@s.-.)lang_pair}")
     src_lang="${src_tgt[1]}"
     tgt_lang="${src_tgt[2]}"
-    manifest_root="${parts[3]:-${DATA_ROOT}/${dataset}/${lang_pair}}"
+    manifest_root="${parts[3]:-$(default_manifest_root "${dataset}" "${lang_pair}")}"
     audio_root="${parts[4]:-${manifest_root}}"
     train_split="${parts[5]:-}"
     valid_split="${parts[6]:-}"

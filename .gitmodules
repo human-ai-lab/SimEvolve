@@ -4,3 +4,6 @@
 [submodule "CarelessWhisper-streaming"]
 	path = CarelessWhisper-streaming
 	url = https://github.com/tomer9080/CarelessWhisper-streaming
+[submodule "awesome-align"]
+	path = awesome-align
+	url = git@github.com:neulab/awesome-align.git
