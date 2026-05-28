@@ -71,7 +71,7 @@ def _rollout_metrics(rollouts: list[Any], token_count_fn: TokenCountFn = rollout
     advantages = [r.advantage for r in rollouts]
     hyp_lens = [text_len(r.hypothesis, str(r.sample.get("tgt_lang", ""))) for r in rollouts]
     token_lens = [token_count_fn(r) for r in rollouts]
-    return {
+    metrics = {
         "reward_mean": mean(rewards),
         "reward_max": max(rewards) if rewards else 0.0,
         "reward_min": min(rewards) if rewards else 0.0,
@@ -82,6 +82,12 @@ def _rollout_metrics(rollouts: list[Any], token_count_fn: TokenCountFn = rollout
         "token_len_mean": mean(token_lens),
         "num_rollouts": float(len(rollouts)),
     }
+    component_values: dict[str, list[float]] = {}
+    for rollout in rollouts:
+        for name, value in getattr(rollout, "reward_components", {}).items():
+            component_values.setdefault(str(name), []).append(float(value))
+    metrics.update({f"reward/{name}": mean(values) for name, values in component_values.items()})
+    return metrics
 
 
 def _rollout_lang_pair_metrics(rollouts: list[Any]) -> dict[str, float]:
@@ -124,7 +130,7 @@ def validate_streaming(
                 float(valid_cfg.get("chunk_size_seconds", cfg["rollout"].get("chunk_size_seconds", 1.0))),
                 int(cfg["dataset"].get("sample_rate", 16000)),
             )
-            _, hypothesis = _streaming_generate(
+            _, hypothesis, _ = _streaming_generate(
                 model,
                 chunks,
                 prepared["src_lang"],
@@ -329,6 +335,7 @@ def train_grpo(
     dataset = load_dataset(cfg, label=dataset_label)
     valid_dataset = load_validation_dataset(cfg, label=validation_label) if bool(cfg.get("validation", {}).get("enabled", False)) else None
     reward_scorer = load_reward_scorer(cfg)
+    validation_reward_scorer = reward_scorer.validation_scorer()
     wandb_run = init_wandb(cfg)
     set_policy_train_mode(model)
 
@@ -350,6 +357,7 @@ def train_grpo(
     step = 0
     rollout_step = 0
     best_valid_score: float | None = None
+    best_model_metric = str(cfg.get("reward", {}).get("best_model_metric", "reward"))
     last_valid_metrics: dict[str, float] | None = None
 
     try:
@@ -364,12 +372,27 @@ def train_grpo(
         set_progress_position(progress, step)
 
         if step == 0 and valid_dataset is not None and bool(cfg["validation"].get("at_start", False)):
-            valid_metrics = validate_fn(model, valid_dataset, reward_scorer, cfg, step)
+            valid_metrics = validate_fn(model, valid_dataset, validation_reward_scorer, cfg, step)
             last_valid_metrics = valid_metrics
-            best_valid_score = _maybe_save_best_checkpoint(model, out_dir, valid_metrics, best_valid_score, step)
+            best_valid_score = _maybe_save_best_checkpoint(
+                model,
+                out_dir,
+                valid_metrics,
+                best_valid_score,
+                step,
+                metric_name=best_model_metric,
+            )
             log_wandb(wandb_run, prefix_metrics("valid", valid_metrics), step)
 
         max_update_steps = int(cfg["rollout"].get("max_steps", 1000))
+        if step >= max_update_steps:
+            logger.warning(
+                "%straining already at step=%d >= max_steps=%d; exiting without new rollouts. "
+                "Set RESUME_MODE=never or use a fresh OUTPUT_DIR to start a new run.",
+                log_prefix,
+                step,
+                max_update_steps,
+            )
         while step < max_update_steps:
             rollout_step += 1
             batch_samples = sample_rollout_batch(samples, rng, cfg)
@@ -434,9 +457,16 @@ def train_grpo(
                 )
 
             if should_validate(valid_dataset, cfg, step):
-                valid_metrics = validate_fn(model, valid_dataset, reward_scorer, cfg, step)
+                valid_metrics = validate_fn(model, valid_dataset, validation_reward_scorer, cfg, step)
                 last_valid_metrics = valid_metrics
-                best_valid_score = _maybe_save_best_checkpoint(model, out_dir, valid_metrics, best_valid_score, step)
+                best_valid_score = _maybe_save_best_checkpoint(
+                    model,
+                    out_dir,
+                    valid_metrics,
+                    best_valid_score,
+                    step,
+                    metric_name=best_model_metric,
+                )
                 log_wandb(wandb_run, prefix_metrics("valid", valid_metrics), step)
 
         _save_training_checkpoint(

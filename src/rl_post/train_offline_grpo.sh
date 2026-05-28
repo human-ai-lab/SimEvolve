@@ -154,6 +154,7 @@ set_args=(
   --set "rollout.group_size=${GROUP_SIZE}"
   --set "rollout.max_steps=${MAX_STEPS}"
   --set "rollout.max_new_tokens=${MAX_NEW_TOKENS}"
+  --set "reward.scorer='xcomet'"
   --set "reward.comet_python='${COMET_PYTHON}'"
   --set "reward.comet_visible_devices=${xcomet_visible_devices}"
   --set "reward.comet_request_size=${COMET_REQUEST_SIZE}"

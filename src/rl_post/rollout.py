@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import random
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import torch
@@ -29,6 +29,8 @@ class Rollout:
     reward: float
     advantage: float
     hypothesis: str
+    chunk_texts: list[str] = field(default_factory=list)
+    reward_components: dict[str, float] = field(default_factory=dict)
 
 
 def _make_decode_config(cfg: dict[str, Any], *, seed: int) -> DecodeConfig:
@@ -159,7 +161,7 @@ def collect_rollouts(
                 group_size=group_size,
             )
             group_elapsed = time.monotonic() - candidate_started_at
-            for group_idx, (generated_ids, hypothesis) in enumerate(generated_group):
+            for group_idx, (generated_ids, hypothesis, chunk_texts) in enumerate(generated_group):
                 if log_progress:
                     logger.info(
                         "rollout step=%d sample=%d/%d candidate=%d/%d generated tokens=%d hyp_len=%d group_elapsed=%.1fs",
@@ -182,6 +184,7 @@ def collect_rollouts(
                         reward=0.0,
                         advantage=0.0,
                         hypothesis=hypothesis,
+                        chunk_texts=chunk_texts,
                     )
                 )
         else:
@@ -196,7 +199,7 @@ def collect_rollouts(
                     lang=lang_pair,
                 )
                 decode_cfg = _make_decode_config(cfg, seed=step * 1009 + group_idx)
-                generated_ids, hypothesis = _streaming_generate(
+                generated_ids, hypothesis, chunk_texts = _streaming_generate(
                     model,
                     chunks,
                     prepared["src_lang"],
@@ -226,6 +229,7 @@ def collect_rollouts(
                         reward=0.0,
                         advantage=0.0,
                         hypothesis=hypothesis,
+                        chunk_texts=chunk_texts,
                     )
                 )
 
@@ -503,10 +507,10 @@ def _streaming_generate_group_batched(
     cfg: dict[str, Any],
     *,
     group_size: int,
-) -> list[tuple[list[Tensor], str]]:
+) -> list[tuple[list[Tensor], str, list[str]]]:
     if group_size <= 1:
-        generated_ids, hypothesis = _streaming_generate(model, chunks, src_lang, tgt_lang, decode_cfg, cfg)
-        return [(generated_ids, hypothesis)]
+        generated_ids, hypothesis, chunk_texts = _streaming_generate(model, chunks, src_lang, tgt_lang, decode_cfg, cfg)
+        return [(generated_ids, hypothesis, chunk_texts)]
 
     speech_cache = (
         model.init_speech_encoder_cache_state()
@@ -574,7 +578,11 @@ def _streaming_generate_group_batched(
         model.clear_speech_encoder_cache_state(speech_cache)
 
     return [
-        (generated_history[candidate_idx], _join_streaming_text(text_history[candidate_idx], tgt_lang))
+        (
+            generated_history[candidate_idx],
+            _join_streaming_text(text_history[candidate_idx], tgt_lang),
+            text_history[candidate_idx],
+        )
         for candidate_idx in range(group_size)
     ]
 def _build_generation_context_embeds(
@@ -672,7 +680,7 @@ def _streaming_generate(
     tgt_lang: str,
     decode_cfg: DecodeConfig,
     cfg: dict[str, Any],
-) -> tuple[list[Tensor], str]:
+) -> tuple[list[Tensor], str, list[str]]:
     state = model.init_streaming_state(src_lang=src_lang, tgt_lang=tgt_lang)
     speech_cache = (
         model.init_speech_encoder_cache_state()
@@ -702,7 +710,7 @@ def _streaming_generate(
     finally:
         model.clear_speech_encoder_cache_state(speech_cache)
 
-    return generated_ids, _join_streaming_text(texts, tgt_lang)
+    return generated_ids, _join_streaming_text(texts, tgt_lang), texts
 def _cache_attention_mask_for(model: STModel, state: StreamingSTState, seq_len: int) -> Tensor:
     past_len = _past_key_values_len(state.past_key_values)
     return torch.ones((1, past_len + seq_len), dtype=torch.long, device=model.device)
@@ -774,6 +782,7 @@ class OfflineRollout:
     reward: float
     advantage: float
     hypothesis: str
+    reward_components: dict[str, float] = field(default_factory=dict)
 
 
 def collect_offline_rollouts(

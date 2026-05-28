@@ -20,7 +20,7 @@ from st_backbone.model import (
     create_st_model,
 )
 
-from .reward import RewardScorer, XCometRewardScorer
+from .reward import CompositeRewardScorer, RewardScorer, XCometRewardScorer
 
 logger = logging.getLogger(__name__)
 
@@ -191,10 +191,16 @@ def load_reference_model(cfg: dict[str, Any], device: torch.device) -> STModel:
 
 def load_reward_scorer(cfg: dict[str, Any]) -> RewardScorer:
     scorer = str(cfg.get("reward", {}).get("scorer", "xcomet")).lower()
-    if scorer not in {"xcomet", "xcomet-xl", "comet"}:
-        raise ValueError("rl_post reward is XCOMET-only; set reward.scorer: xcomet.")
-    logger.info("Using persistent XCOMET reward scorer.")
-    return XCometRewardScorer(cfg)
+    if scorer in {"xcomet", "xcomet-xl", "comet"}:
+        logger.info("Using persistent XCOMET reward scorer.")
+        return XCometRewardScorer(cfg)
+    if scorer in {"composite", "composite_reward"}:
+        mode = str(cfg.get("rollout", {}).get("mode", "streaming")).lower()
+        if mode == "offline":
+            raise ValueError("Composite reward is only supported for streaming RL; offline RL must use reward.scorer: xcomet.")
+        logger.info("Using composite reward scorer for streaming training; validation uses XCOMET.")
+        return CompositeRewardScorer(cfg)
+    raise ValueError("Unsupported rl_post reward scorer: %s. Use xcomet or composite." % scorer)
 
 
 def set_policy_train_mode(model: STModel) -> None:

@@ -41,6 +41,19 @@ rollout:
 
 reward:
   scorer: xcomet
+  # Set scorer: composite, or use train_stream_grpo.sh reward toggles, to add
+  # monotonicity/repetition/eos shaping rewards during streaming RL training.
+  # Validation and best-checkpoint selection still use XCOMET only.
+  comet_weight: 1.0
+  monotonicity_coef: 0.2
+  repetition_coef: 0.2
+  eos_bonus_coef: 0.05
+  validation_scorer: xcomet
+  best_model_metric: xcomet
+  monotonicity_enabled: false
+  repetition_enabled: false
+  eos_bonus_enabled: false
+  monotonicity_invalid_value: 0.5
   comet_model: Unbabel/XCOMET-XL
   comet_python: .comet-venv/bin/python
   # Put XCOMET on a dedicated GPU, for example "1" while GRPO uses cuda:0.
@@ -49,6 +62,12 @@ reward:
   # Split large validation/reward requests sent to the persistent XCOMET process.
   comet_request_size: 128
   comet_gpus: 1
+  nli_model: joeddav/xlm-roberta-large-xnli
+  nli_python: null
+  nli_device: auto
+  nli_visible_devices: null
+  nli_batch_size: 16
+  nli_request_size: 128
 
 grpo:
   # Reuse each rollout batch for 10 optimizer updates.

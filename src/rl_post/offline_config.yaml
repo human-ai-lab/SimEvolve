@@ -39,6 +39,7 @@ rollout:
 
 reward:
   scorer: xcomet
+  best_model_metric: xcomet
   comet_model: Unbabel/XCOMET-XL
   comet_python: .comet-venv/bin/python
   # Put XCOMET on a dedicated GPU, for example "1" while GRPO uses cuda:0.

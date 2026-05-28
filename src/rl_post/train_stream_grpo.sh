@@ -39,6 +39,14 @@ Optional environment variables:
   VALIDATION_NUM_SAMPLES              Default: 1000
   RESUME_MODE                         allow, never, or require. Default: allow
   RESUME_FROM                         Optional checkpoint dir or training_state.pt path. Default: auto
+  USE_MONOTONICITY_REWARD             Enable monotonicity reward: 0 or 1. Default: 0
+  USE_REPETITION_REWARD               Enable adjacent-chunk NLI repetition penalty: 0 or 1. Default: 0
+  USE_EOS_BONUS_REWARD                Enable EOS-only chunk bonus: 0 or 1. Default: 0
+  MONOTONICITY_COEF                   Default: 0.2
+  REPETITION_COEF                     Default: 0.2
+  EOS_BONUS_COEF                      Default: 0.05
+  NLI_MODEL                           Default: joeddav/xlm-roberta-large-xnli
+  NLI_VISIBLE_DEVICES                 Optional dedicated NLI GPU(s). Default: inherit
   WANDB_PROJECT                       Default: SwiftST
   WANDB_MODE                          Default: online
 USAGE
@@ -67,7 +75,7 @@ SAMPLING_UNIT="${SAMPLING_UNIT:-lang_pair}"
 MAX_NUM_FRAMES_PER_BATCH="${MAX_NUM_FRAMES_PER_BATCH:-400000}"
 ROLLOUT_BATCH_SIZE="${ROLLOUT_BATCH_SIZE:-8}"
 GROUP_SIZE="${GROUP_SIZE:-6}"
-MAX_STEPS="${MAX_STEPS:-10000}"
+MAX_STEPS="${MAX_STEPS:-20000}"
 UPDATE_EPOCHS="${UPDATE_EPOCHS:-10}"
 LOGPROB_MICRO_BATCH_SIZE="${LOGPROB_MICRO_BATCH_SIZE:-4}"
 USE_REFERENCE_MODEL="${USE_REFERENCE_MODEL:-false}"
@@ -91,6 +99,21 @@ OUTPUT_DIR="${OUTPUT_DIR:-${ROOT_PATH}/checkpoints/multilingual/${wandb_name}}"
 MANIFEST_LIST="${MANIFEST_LIST:-${OUTPUT_DIR}/multilingual_sources.tsv}"
 COMET_PYTHON="${COMET_PYTHON:-${ROOT_PATH}/.comet-venv/bin/python}"
 COMET_REQUEST_SIZE="${COMET_REQUEST_SIZE:-128}"
+USE_MONOTONICITY_REWARD="${USE_MONOTONICITY_REWARD:-0}"
+USE_REPETITION_REWARD="${USE_REPETITION_REWARD:-0}"
+USE_EOS_BONUS_REWARD="${USE_EOS_BONUS_REWARD:-0}"
+REWARD_SCORER="${REWARD_SCORER:-xcomet}"
+if [[ "${USE_MONOTONICITY_REWARD}" == "1" || "${USE_REPETITION_REWARD}" == "1" || "${USE_EOS_BONUS_REWARD}" == "1" ]]; then
+  REWARD_SCORER="composite"
+fi
+MONOTONICITY_COEF="${MONOTONICITY_COEF:-0.2}"
+REPETITION_COEF="${REPETITION_COEF:-0.2}"
+EOS_BONUS_COEF="${EOS_BONUS_COEF:-0.05}"
+NLI_VISIBLE_DEVICES="${NLI_VISIBLE_DEVICES:-}"
+NLI_DEVICE="${NLI_DEVICE:-auto}"
+NLI_MODEL="${NLI_MODEL:-joeddav/xlm-roberta-large-xnli}"
+NLI_BATCH_SIZE="${NLI_BATCH_SIZE:-16}"
+NLI_REQUEST_SIZE="${NLI_REQUEST_SIZE:-128}"
 WANDB_ENABLED="${WANDB_ENABLED:-true}"
 export WANDB_MODE="${WANDB_MODE:-online}"
 
@@ -164,6 +187,11 @@ if [[ -n "${xcomet_device}" && "${xcomet_device}" != "none" && "${xcomet_device}
   xcomet_visible_devices="'${xcomet_device}'"
 fi
 
+nli_visible_devices="null"
+if [[ -n "${NLI_VISIBLE_DEVICES}" && "${NLI_VISIBLE_DEVICES}" != "none" && "${NLI_VISIBLE_DEVICES}" != "null" ]]; then
+  nli_visible_devices="'${NLI_VISIBLE_DEVICES}'"
+fi
+
 set_args=(
   --set "model.config_path='${ST_CONFIG_FILE}'"
   --set "model.device='${device_value}'"
@@ -178,9 +206,21 @@ set_args=(
   --set "rollout.max_source_frames_per_batch=${MAX_NUM_FRAMES_PER_BATCH}"
   --set "rollout.group_size=${GROUP_SIZE}"
   --set "rollout.max_steps=${MAX_STEPS}"
+  --set "reward.scorer='${REWARD_SCORER}'"
+  --set "reward.monotonicity_enabled=${USE_MONOTONICITY_REWARD}"
+  --set "reward.repetition_enabled=${USE_REPETITION_REWARD}"
+  --set "reward.eos_bonus_enabled=${USE_EOS_BONUS_REWARD}"
+  --set "reward.monotonicity_coef=${MONOTONICITY_COEF}"
+  --set "reward.repetition_coef=${REPETITION_COEF}"
+  --set "reward.eos_bonus_coef=${EOS_BONUS_COEF}"
   --set "reward.comet_python='${COMET_PYTHON}'"
   --set "reward.comet_visible_devices=${xcomet_visible_devices}"
   --set "reward.comet_request_size=${COMET_REQUEST_SIZE}"
+  --set "reward.nli_model='${NLI_MODEL}'"
+  --set "reward.nli_device='${NLI_DEVICE}'"
+  --set "reward.nli_visible_devices=${nli_visible_devices}"
+  --set "reward.nli_batch_size=${NLI_BATCH_SIZE}"
+  --set "reward.nli_request_size=${NLI_REQUEST_SIZE}"
   --set "grpo.update_epochs=${UPDATE_EPOCHS}"
   --set "grpo.logprob_micro_batch_size=${LOGPROB_MICRO_BATCH_SIZE}"
   --set "grpo.kl_coef=${EFFECTIVE_KL_COEF}"
@@ -217,6 +257,13 @@ echo "  train entry:   ${TRAIN_ENTRY}"
 echo "  grpo device:   ${grpo_device}"
 echo "  xcomet gpu:    ${xcomet_device}"
 echo "  xcomet request:${COMET_REQUEST_SIZE}"
+echo "  reward:       ${REWARD_SCORER}"
+echo "  reward flags: mono=${USE_MONOTONICITY_REWARD}, rep=${USE_REPETITION_REWARD}, eos=${USE_EOS_BONUS_REWARD}"
+echo "  aux coefs:    mono=${MONOTONICITY_COEF}, rep=${REPETITION_COEF}, eos=${EOS_BONUS_COEF}"
+if [[ "${USE_REPETITION_REWARD}" == "1" ]]; then
+  echo "  nli gpu:      ${NLI_VISIBLE_DEVICES:-inherit}"
+  echo "  nli model:    ${NLI_MODEL}"
+fi
 echo "  max frames:    ${MAX_NUM_FRAMES_PER_BATCH}"
 echo "  max utt/step:  ${ROLLOUT_BATCH_SIZE}"
 echo "  group size:    ${GROUP_SIZE}"

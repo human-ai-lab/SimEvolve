@@ -19,7 +19,9 @@ def _set_policy_train_mode_for_resume(model: STModel) -> None:
         model.audio_encoder.eval()
 
 
-def _validation_score_for_checkpoint(metrics: dict[str, float]) -> float:
+def _validation_score_for_checkpoint(metrics: dict[str, float], metric_name: str = "reward") -> float:
+    if metric_name in metrics:
+        return float(metrics[metric_name])
     if "reward" in metrics:
         return float(metrics["reward"])
     if "bleu" in metrics:
@@ -31,14 +33,16 @@ def _maybe_save_best_checkpoint(
     valid_metrics: dict[str, float],
     best_valid_score: float | None,
     step: int,
+    *,
+    metric_name: str = "reward",
 ) -> float:
-    score = _validation_score_for_checkpoint(valid_metrics)
+    score = _validation_score_for_checkpoint(valid_metrics, metric_name)
     if best_valid_score is not None and score <= best_valid_score:
         return best_valid_score
     best_dir = out_dir / "best"
     _save_checkpoint(model, best_dir / "model.pt")
     _save_checkpoint_metrics(best_dir / "metrics.json", step, None, valid_metrics)
-    logger.info("Saved new best checkpoint at step=%d validation_reward=%.6f.", step, score)
+    logger.info("Saved new best checkpoint at step=%d validation_%s=%.6f.", step, metric_name, score)
     return score
 def _save_checkpoint_metrics(
     path: Path,
