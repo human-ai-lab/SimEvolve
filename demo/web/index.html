@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SwiftST SimulSense Demo</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">Real-time speech translation</p>
+        <h1>SwiftST SimulSense</h1>
+      </div>
+      <span id="status" class="status idle">Idle</span>
+    </header>
+
+    <section class="controls-panel">
+      <div class="language-row">
+        <label>
+          <span>Source</span>
+          <select id="src_language"></select>
+        </label>
+        <div class="arrow" aria-hidden="true">&rarr;</div>
+        <label>
+          <span>Target</span>
+          <select id="tgt_language"></select>
+        </label>
+      </div>
+
+      <canvas id="visualizer" aria-label="Microphone waveform"></canvas>
+
+      <div class="button-row">
+        <button id="startBtn" type="button">Start Recording</button>
+        <button id="stopBtn" type="button" disabled>Stop Recording</button>
+        <button id="clearBtn" type="button">Clear</button>
+      </div>
+    </section>
+
+    <section class="output-panel">
+      <div class="output-header">
+        <span>Translation</span>
+        <span id="modelName">SwiftST SimulSense</span>
+      </div>
+      <div id="transcript-text" class="transcript"></div>
+    </section>
+  </main>
+
+  <script type="module">
+    import { SimulStreamClient } from "./simulstream_client.js";
+
+    const configLoader = fetch("/config.yaml")
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error(`Failed to load config: ${response.status}`);
+        }
+        return response.text();
+      })
+      .then(parseSimpleYaml);
+
+    let client = null;
+    let analyser = null;
+    let dataArray = null;
+    let animationId = null;
+
+    const canvas = document.getElementById("visualizer");
+    const ctx = canvas.getContext("2d");
+    const startBtn = document.getElementById("startBtn");
+    const stopBtn = document.getElementById("stopBtn");
+    const clearBtn = document.getElementById("clearBtn");
+    const statusText = document.getElementById("status");
+    const transcriptText = document.getElementById("transcript-text");
+    let textAnimator;
+
+    configLoader.then((config) => {
+      const webui = config.webui || {};
+      fillLanguages("src_language", webui.src_supported_langs || [{ en: "English" }]);
+      fillLanguages("tgt_language", webui.tgt_supported_langs || [{ zh: "Chinese" }]);
+      document.getElementById("modelName").textContent = webui.model_name || "SwiftST SimulSense";
+    }).catch((error) => {
+      console.error(error);
+      updateStatus("Config error", "error");
+    });
+
+    startBtn.addEventListener("click", async () => {
+      if (!navigator.mediaDevices) {
+        updateStatus("Microphone unavailable", "error");
+        return;
+      }
+
+      try {
+        textAnimator.reset();
+        if (client) {
+          client.closeSocket();
+        }
+
+        const config = await configLoader;
+        const wsUrl = websocketUrl(config);
+        client = new SimulStreamClient(wsUrl);
+        client.onopen = () => updateStatus("Recording", "live");
+        client.onerror = () => updateStatus("WebSocket error", "error");
+        client.onclose = () => updateStatus("Disconnected", "idle");
+        client.onservermessage = handleServerMessage;
+
+        await client.start(
+          document.getElementById("tgt_language").value,
+          document.getElementById("src_language").value,
+        );
+
+        setupVisualizer(client.stream, client.audioContext);
+        startBtn.disabled = true;
+        stopBtn.disabled = false;
+      } catch (error) {
+        console.error(error);
+        updateStatus("Microphone error", "error");
+      }
+    });
+
+    stopBtn.addEventListener("click", async () => {
+      textAnimator.clearQueue();
+      if (client) {
+        await client.stop();
+      }
+      cancelAnimationFrame(animationId);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      updateStatus("Finalizing", "idle");
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+    });
+
+    clearBtn.addEventListener("click", () => {
+      textAnimator.reset();
+      if (client) {
+        client.clearContext();
+      }
+    });
+
+    window.addEventListener("resize", resizeCanvas);
+    resizeCanvas();
+
+    function handleServerMessage(message) {
+      if (message.end_of_processing) {
+        updateStatus("Stopped", "idle");
+        return;
+      }
+
+      const deleted = message.deleted || "";
+      if (deleted.length > 0) {
+        textAnimator.deleteText(deleted);
+      }
+      if (message.new) {
+        textAnimator.enqueue(message.new);
+      }
+      if (message.segment_end) {
+        textAnimator.requestBreak();
+      }
+    }
+
+    function setupVisualizer(stream, audioContext) {
+      analyser = audioContext.createAnalyser();
+      analyser.fftSize = 2048;
+      dataArray = new Uint8Array(analyser.frequencyBinCount);
+      const source = audioContext.createMediaStreamSource(stream);
+      source.connect(analyser);
+      drawVisualizer();
+    }
+
+    function drawVisualizer() {
+      if (!analyser) {
+        return;
+      }
+      animationId = requestAnimationFrame(drawVisualizer);
+      analyser.getByteTimeDomainData(dataArray);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#22c55e";
+      ctx.beginPath();
+
+      const sliceWidth = canvas.width / dataArray.length;
+      let x = 0;
+      for (let i = 0; i < dataArray.length; i += 1) {
+        const v = dataArray[i] / 128.0;
+        const y = v * canvas.height / 2;
+        if (i === 0) {
+          ctx.moveTo(x, y);
+        } else {
+          ctx.lineTo(x, y);
+        }
+        x += sliceWidth;
+      }
+      ctx.lineTo(canvas.width, canvas.height / 2);
+      ctx.stroke();
+    }
+
+    function updateStatus(text, state) {
+      statusText.textContent = text;
+      statusText.className = `status ${state}`;
+    }
+
+    function resizeCanvas() {
+      canvas.width = canvas.clientWidth;
+      canvas.height = canvas.clientHeight;
+    }
+
+    function websocketUrl(config) {
+      const webui = config.webui || {};
+      const secure = webui.secure ?? config.secure;
+      const protocol = secure ? "wss" : "ws";
+      const host = webui.ws_hostname || config.ws_hostname || config.hostname || window.location.hostname;
+      const port = webui.ws_port || config.ws_port || config.port || 8080;
+      return `${protocol}://${host}:${port}`;
+    }
+
+    function fillLanguages(elementId, languages) {
+      const select = document.getElementById(elementId);
+      select.textContent = "";
+      languages.forEach((entry) => {
+        Object.entries(entry).forEach(([value, label]) => {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = label;
+          select.append(option);
+        });
+      });
+    }
+
+    class TextAnimator {
+      constructor(element) {
+        this.element = element;
+        this.queue = [];
+        this.timer = null;
+        this.sentenceEndCount = 0;
+        this.segmenter = typeof Intl !== "undefined" && Intl.Segmenter
+          ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+          : null;
+      }
+
+      enqueue(text) {
+        this.queue.push(...this.splitText(text));
+        this.start();
+      }
+
+      deleteText(text) {
+        let remaining = this.splitText(text).length;
+        while (remaining > 0 && this.queue.length > 0) {
+          this.queue.pop();
+          remaining -= 1;
+        }
+        if (remaining > 0) {
+          const current = this.splitText(this.element.textContent);
+          this.element.textContent = current.slice(0, Math.max(0, current.length - remaining)).join("");
+        }
+        this.element.scrollTop = this.element.scrollHeight;
+      }
+
+      requestBreak() {
+        const pendingText = this.queue.join("");
+        const currentText = this.element.textContent;
+        if (currentText.endsWith("\n\n") || pendingText.endsWith("\n\n")) {
+          this.sentenceEndCount = 0;
+          return;
+        }
+        this.queue.push("\n", "\n");
+        this.sentenceEndCount = 0;
+        this.start();
+      }
+
+      clearQueue() {
+        this.queue = [];
+        this.sentenceEndCount = 0;
+        if (this.timer) {
+          clearTimeout(this.timer);
+          this.timer = null;
+        }
+      }
+
+      reset() {
+        this.clearQueue();
+        this.element.textContent = "";
+      }
+
+      start() {
+        if (this.timer) {
+          return;
+        }
+        this.tick();
+      }
+
+      tick() {
+        if (this.queue.length === 0) {
+          this.timer = null;
+          return;
+        }
+        const next = this.queue.shift();
+        this.element.textContent += next;
+        this.updateSentenceBreaks(next);
+        this.element.scrollTop = this.element.scrollHeight;
+        const delay = this.queue.length > 10 ? 48 : 96;
+        this.timer = setTimeout(() => this.tick(), delay);
+      }
+
+      updateSentenceBreaks(text) {
+        if (text === "\n") {
+          this.sentenceEndCount = 0;
+          return;
+        }
+        if (/[.!?。！？]/u.test(text)) {
+          this.sentenceEndCount += 1;
+          if (this.sentenceEndCount >= 3) {
+            this.requestBreak();
+          }
+        }
+      }
+
+      splitText(text) {
+        if (!text) {
+          return [];
+        }
+        if (this.segmenter) {
+          return Array.from(this.segmenter.segment(text), (part) => part.segment);
+        }
+        return Array.from(text);
+      }
+    }
+
+    textAnimator = new TextAnimator(transcriptText);
+
+    function parseSimpleYaml(text) {
+      const root = {};
+      const stack = [{ indent: -1, key: null, value: root }];
+      const lines = text.split(/\r?\n/);
+
+      for (let index = 0; index < lines.length; index += 1) {
+        const withoutComment = lines[index].replace(/\s+#.*$/, "");
+        if (!withoutComment.trim()) {
+          continue;
+        }
+
+        const indent = withoutComment.match(/^ */)[0].length;
+        const line = withoutComment.trim();
+        while (stack.length > 1 && indent <= stack[stack.length - 1].indent) {
+          stack.pop();
+        }
+
+        let parent = stack[stack.length - 1].value;
+        if (line.startsWith("- ")) {
+          if (!Array.isArray(parent)) {
+            continue;
+          }
+          parent.push(parseInlineMap(line.slice(2)));
+          continue;
+        }
+
+        const separator = line.indexOf(":");
+        if (separator < 0) {
+          continue;
+        }
+        const key = line.slice(0, separator).trim();
+        const valueText = line.slice(separator + 1).trim();
+        if (valueText !== "") {
+          parent[key] = parseScalar(valueText);
+          continue;
+        }
+
+        const nextMeaningful = lines.slice(index + 1).find((nextLine) => nextLine.trim());
+        const nextValue = nextMeaningful && nextMeaningful.trim().startsWith("- ") ? [] : {};
+        parent[key] = nextValue;
+        stack.push({ indent, key, value: nextValue });
+      }
+      return root;
+    }
+
+    function parseInlineMap(text) {
+      const separator = text.indexOf(":");
+      if (separator < 0) {
+        return parseScalar(text);
+      }
+      const key = text.slice(0, separator).trim();
+      const value = text.slice(separator + 1).trim();
+      return { [key]: parseScalar(value) };
+    }
+
+    function parseScalar(text) {
+      const trimmed = text.trim();
+      if (trimmed === "true") return true;
+      if (trimmed === "false") return false;
+      if (/^-?\d+(\.\d+)?$/.test(trimmed)) return Number(trimmed);
+      return trimmed.replace(/^["']|["']$/g, "");
+    }
+  </script>
+</body>
+</html>

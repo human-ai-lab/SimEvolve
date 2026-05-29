@@ -1,0 +1,237 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import ClassVar
+
+import numpy as np
+from silero_vad import VADIterator, load_silero_vad
+
+from simulstream.server.speech_processors import (
+    SAMPLE_RATE,
+    SpeechProcessor,
+    speech_processor_class_load,
+)
+from simulstream.server.speech_processors.incremental_output import (
+    IncrementalOutput,
+    merge_incremental_outputs,
+)
+
+
+class SimulSenseVADProcessor(SpeechProcessor):
+    """Silero VAD wrapper for the SwiftST SimulSense streaming processor."""
+
+    vad_model: ClassVar[object | None] = None
+
+    @classmethod
+    def speech_processor_class(cls, config: SimpleNamespace) -> type[SpeechProcessor]:
+        class_name = getattr(
+            config,
+            "base_speech_processor_class",
+            "stream_eval.processor.simulsense_processor.SimulSenseChunkProcessor",
+        )
+        return speech_processor_class_load(class_name)
+
+    @classmethod
+    def load_model(cls, config: SimpleNamespace) -> None:
+        super().load_model(config)
+        if cls.vad_model is None:
+            cls.vad_model = load_silero_vad()
+        cls.speech_processor_class(config).load_model(config)
+
+    def __init__(self, config: SimpleNamespace) -> None:
+        super().__init__(config)
+        if SAMPLE_RATE != 16000:
+            raise ValueError("Silero VAD requires a 16 kHz processor sample rate.")
+
+        base_cls = self.speech_processor_class(self.config)
+        self.speech_processor = base_cls(self.config)
+        self.vad_iterator = VADIterator(
+            self.vad_model,
+            threshold=float(getattr(self.config, "vad_threshold", 0.5)),
+            sampling_rate=SAMPLE_RATE,
+            min_silence_duration_ms=int(
+                getattr(self.config, "vad_min_silence_duration_ms", 100)
+            ),
+            speech_pad_ms=int(getattr(self.config, "vad_speech_pad_ms", 30)),
+        )
+        self.window_size_samples = int(
+            getattr(self.config, "vad_window_size_samples", 512)
+        )
+        self.speech_chunk_samples = int(round(self.speech_chunk_size * SAMPLE_RATE))
+        self.residual_audio: np.ndarray | None = None
+        self.previous_audio_chunk: np.ndarray | None = None
+        self.speech_buffer: np.ndarray | None = None
+        self.audio_cursor_position = 0
+        self.in_speech = False
+
+    def clear(self) -> None:
+        super().clear()
+        self._clear_vad_segment_state()
+        self.vad_iterator.reset_states()
+        self.speech_processor.clear()
+
+    def warmup(self) -> None:
+        vad_audio = np.zeros(max(self.window_size_samples, int(0.25 * SAMPLE_RATE)), dtype=np.float32)
+        self.process_chunk(vad_audio)
+        model_audio = np.zeros(max(1, self.speech_chunk_samples), dtype=np.float32)
+        self.speech_processor.process_chunk(model_audio)
+        self.speech_processor.end_of_stream()
+        self.clear()
+
+    def process_chunk(self, waveform: np.ndarray) -> IncrementalOutput:
+        if waveform.size == 0:
+            return self._merge_outputs([])
+
+        waveform = np.asarray(waveform, dtype=np.float32)
+        if self.residual_audio is not None:
+            waveform = np.concatenate((self.residual_audio, waveform))
+            self.residual_audio = None
+
+        outputs: list[IncrementalOutput] = []
+        for start in range(0, len(waveform), self.window_size_samples):
+            chunk = waveform[start : start + self.window_size_samples]
+            if len(chunk) < self.window_size_samples:
+                self.residual_audio = chunk
+                break
+
+            speech_event = self.vad_iterator(chunk, return_seconds=False)
+            if speech_event:
+                outputs.extend(self._handle_vad_event(chunk, speech_event))
+            elif self.in_speech:
+                self._append_to_speech_buffer(chunk)
+                outputs.extend(self._emit_ready_speech_chunks())
+
+            self.audio_cursor_position += self.window_size_samples
+            self.previous_audio_chunk = chunk
+
+        return self._merge_outputs(outputs)
+
+    def end_of_stream(self) -> IncrementalOutput:
+        outputs: list[IncrementalOutput] = []
+        if self.residual_audio is not None and self.in_speech:
+            self._append_to_speech_buffer(self.residual_audio)
+        self.residual_audio = None
+
+        outputs.extend(self._flush_current_speech_segment())
+        self._clear_vad_segment_state(reset_previous_audio=False)
+        return self._merge_outputs(outputs)
+
+    def set_source_language(self, language: str) -> None:
+        self.speech_processor.set_source_language(language)
+
+    def set_target_language(self, language: str) -> None:
+        self.speech_processor.set_target_language(language)
+
+    def tokens_to_string(self, tokens: list[str]) -> str:
+        return self.speech_processor.tokens_to_string(tokens)
+
+    def _handle_vad_event(
+        self,
+        chunk: np.ndarray,
+        speech_event: dict[str, int],
+    ) -> list[IncrementalOutput]:
+        outputs: list[IncrementalOutput] = []
+        if "start" in speech_event:
+            self._start_speech(chunk, int(speech_event["start"]))
+            outputs.append(self._vad_speech_start_output())
+            outputs.extend(self._emit_ready_speech_chunks())
+
+        if "end" in speech_event:
+            outputs.extend(self._end_speech(chunk, int(speech_event["end"])))
+
+        return outputs
+
+    def _start_speech(self, chunk: np.ndarray, absolute_start: int) -> None:
+        self.in_speech = True
+        previous = self.previous_audio_chunk
+        if previous is None:
+            previous = np.empty(0, dtype=np.float32)
+
+        start_offset = self.audio_cursor_position - len(previous)
+        chunk_start_position = max(0, absolute_start - start_offset)
+        self.speech_buffer = np.concatenate((previous, chunk))[chunk_start_position:]
+
+    def _end_speech(self, chunk: np.ndarray, absolute_end: int) -> list[IncrementalOutput]:
+        if not self.in_speech:
+            return []
+
+        speech_buffer_len = len(self.speech_buffer) if self.speech_buffer is not None else 0
+        speech_buffer_offset = self.audio_cursor_position - speech_buffer_len
+        chunk_end_position = absolute_end - speech_buffer_offset
+        if chunk_end_position >= 0:
+            self._append_to_speech_buffer(chunk)
+            if self.speech_buffer is not None:
+                self.speech_buffer = self.speech_buffer[:chunk_end_position]
+
+        outputs = self._flush_current_speech_segment()
+        if self._ends_with_sentence_punctuation(outputs):
+            outputs.append(self._segment_end_output())
+        self.in_speech = False
+        self.speech_buffer = None
+        return outputs
+
+    def _emit_ready_speech_chunks(self) -> list[IncrementalOutput]:
+        outputs: list[IncrementalOutput] = []
+        while self.speech_buffer is not None and len(self.speech_buffer) >= self.speech_chunk_samples:
+            speech_chunk = self.speech_buffer[: self.speech_chunk_samples]
+            self.speech_buffer = self.speech_buffer[self.speech_chunk_samples :]
+            outputs.append(self._mark_processor_called(
+                self.speech_processor.process_chunk(speech_chunk)
+            ))
+        return outputs
+
+    def _flush_current_speech_segment(self) -> list[IncrementalOutput]:
+        outputs: list[IncrementalOutput] = []
+        if self.speech_buffer is not None and len(self.speech_buffer) > 0:
+            outputs.append(self._mark_processor_called(
+                self.speech_processor.process_chunk(self.speech_buffer)
+            ))
+            self.speech_buffer = None
+        outputs.append(self.speech_processor.end_of_stream())
+        return outputs
+
+    @staticmethod
+    def _ends_with_sentence_punctuation(outputs: list[IncrementalOutput]) -> bool:
+        text = "".join(output.new_string for output in outputs).rstrip()
+        return text.endswith((".", "!", "?", "。", "！", "？"))
+
+    @staticmethod
+    def _vad_speech_start_output() -> IncrementalOutput:
+        output = IncrementalOutput([], "", [], "")
+        output.vad_speech_start = True
+        return output
+
+    @staticmethod
+    def _segment_end_output() -> IncrementalOutput:
+        output = IncrementalOutput([], "", [], "")
+        output.segment_end = True
+        return output
+
+    @staticmethod
+    def _mark_processor_called(output: IncrementalOutput) -> IncrementalOutput:
+        output.processor_called = True
+        return output
+
+    def _append_to_speech_buffer(self, audio_chunk: np.ndarray) -> None:
+        if self.speech_buffer is None:
+            self.speech_buffer = audio_chunk
+        else:
+            self.speech_buffer = np.concatenate((self.speech_buffer, audio_chunk))
+
+    def _clear_vad_segment_state(self, reset_previous_audio: bool = True) -> None:
+        self.residual_audio = None
+        if reset_previous_audio:
+            self.previous_audio_chunk = None
+        self.speech_buffer = None
+        self.audio_cursor_position = 0
+        self.in_speech = False
+
+    def _merge_outputs(self, outputs: list[IncrementalOutput]) -> IncrementalOutput:
+        merged = merge_incremental_outputs(outputs, self.tokens_to_string)
+        if any(getattr(output, "vad_speech_start", False) for output in outputs):
+            merged.vad_speech_start = True
+        if any(getattr(output, "processor_called", False) for output in outputs):
+            merged.processor_called = True
+        if any(getattr(output, "segment_end", False) for output in outputs):
+            merged.segment_end = True
+        return merged

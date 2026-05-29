@@ -1,0 +1,23 @@
+hostname: localhost
+ws_port: 8080
+http_port: 7860
+secure: false
+pool_size: 1
+acquire_timeout: 30
+web_directory: demo/web
+
+metrics:
+  enabled: false
+  filename: demo_metrics.jsonl
+
+webui:
+  model_name: SwiftST SimulSense
+  ws_hostname: localhost
+  ws_port: 8080
+  secure: false
+  tgt_supported_langs:
+    - zh: "Chinese"
+    - ja: "Japanese"
+    - en: "English"
+  src_supported_langs:
+    - en: "English"
