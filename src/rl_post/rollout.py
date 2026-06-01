@@ -442,11 +442,7 @@ def sequence_log_probs(
 
     with torch.no_grad():
         state = model.init_streaming_state(src_lang=src_lang, tgt_lang=tgt_lang)
-        speech_cache = (
-            model.init_speech_encoder_cache_state()
-            if bool(cfg["rollout"].get("use_speech_encoder_kv_cache", True))
-            else None
-        )
+        speech_cache = None
 
     speech_context: Tensor | None = None
     try:
@@ -490,8 +486,7 @@ def sequence_log_probs(
                 model._append_token_ids_to_streaming_state(state, token_ids.detach())
                 model._append_text_to_streaming_state(state, "\n")
     finally:
-        with torch.no_grad():
-            model.clear_speech_encoder_cache_state(speech_cache)
+        model.clear_speech_encoder_cache_state(speech_cache)
 
     if not collected:
         return torch.empty(0, device=model.device)
@@ -512,11 +507,7 @@ def _streaming_generate_group_batched(
         generated_ids, hypothesis, chunk_texts = _streaming_generate(model, chunks, src_lang, tgt_lang, decode_cfg, cfg)
         return [(generated_ids, hypothesis, chunk_texts)]
 
-    speech_cache = (
-        model.init_speech_encoder_cache_state()
-        if bool(cfg["rollout"].get("use_speech_encoder_kv_cache", True))
-        else None
-    )
+    speech_cache = None
     system_embeds = _streaming_system_embeds(model, src_lang, tgt_lang)
     turn_history: list[Tensor] = []
     generated_history: list[list[Tensor]] = [[] for _ in range(group_size)]
@@ -682,11 +673,7 @@ def _streaming_generate(
     cfg: dict[str, Any],
 ) -> tuple[list[Tensor], str, list[str]]:
     state = model.init_streaming_state(src_lang=src_lang, tgt_lang=tgt_lang)
-    speech_cache = (
-        model.init_speech_encoder_cache_state()
-        if bool(cfg["rollout"].get("use_speech_encoder_kv_cache", True))
-        else None
-    )
+    speech_cache = None
     speech_context: Tensor | None = None
     generated_ids: list[Tensor] = []
     texts: list[str] = []

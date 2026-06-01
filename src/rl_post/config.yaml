@@ -32,7 +32,7 @@ rollout:
   max_source_frames_per_batch: 200000
   # Total optimizer update steps. Each rollout can consume up to grpo.update_epochs of these.
   max_steps: 4000
-  use_speech_encoder_kv_cache: true
+  use_speech_encoder_kv_cache: false
   max_new_tokens: 64
   temperature: 0.7
   top_p: 0.95

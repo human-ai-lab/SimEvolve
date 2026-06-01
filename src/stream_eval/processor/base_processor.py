@@ -4,7 +4,7 @@ import logging
 import re
 from pathlib import Path
 from types import SimpleNamespace
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import torch
 import yaml
@@ -15,7 +15,6 @@ from simulstream.server.speech_processors.incremental_output import (
 )
 
 from st_backbone.model import (
-    CarelessWhisperEncoderCacheState,
     DecodeConfig,
     LoraConfigSection,
     STModelConfig,
@@ -63,9 +62,7 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
             )
         )
         self._stream_state: StreamingSTState | None = None
-        self._speech_encoder_cache_state: (
-            CarelessWhisperEncoderCacheState | None
-        ) = None
+        self._speech_encoder_cache_state: Any | None = None
         self._speech_context_seconds = 0.0
         self._speech_context_audio: torch.Tensor | None = None
         self._history: list[str] = []
@@ -140,20 +137,11 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
             src_lang=self.source_language,
             tgt_lang=self.target_language,
         )
-        self._speech_encoder_cache_state = (
-            self._model.init_speech_encoder_cache_state()
-            if self.use_speech_encoder_kv_cache
-            else None
-        )
+        self._speech_encoder_cache_state = None
         self._speech_context_seconds = 0.0
         self._speech_context_audio = None
 
     def _clear_speech_encoder_cache_state(self) -> None:
-        if self._model is not None:
-            self._model.clear_speech_encoder_cache_state(
-                self._speech_encoder_cache_state,
-            )
-
         self._speech_encoder_cache_state = None
 
 
@@ -204,7 +192,6 @@ def _load_model_config(
         overrides["decode"] = DecodeConfig(**overrides["decode"])
 
     for key in (
-        "careless_whisper_source_dir",
         "prompt_path",
         "decode_config_path",
     ):

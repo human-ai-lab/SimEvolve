@@ -3,7 +3,9 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -96,6 +98,41 @@ def parse_alignment_line(line: str) -> list[tuple[int, int]]:
     return alignments
 
 
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+def _resolve_awesome_align_args(args: list[str]) -> tuple[list[str], dict[str, str] | None]:
+    if not args:
+        raise RuntimeError("Awesome Align command is empty.")
+
+    executable = args[0]
+    if executable != "awesome-align" or shutil.which(executable) is not None:
+        return args, None
+
+    candidates = []
+    env_source_dir = os.environ.get("SWIFTST_AWESOME_ALIGN_DIR")
+    if env_source_dir:
+        candidates.append(Path(env_source_dir))
+    candidates.extend([Path.cwd() / "awesome-align", _repo_root() / "awesome-align"])
+
+    for source_dir in candidates:
+        source_dir = source_dir.resolve()
+        if (source_dir / "awesome_align" / "run_align.py").is_file():
+            env = os.environ.copy()
+            pythonpath = env.get("PYTHONPATH")
+            env["PYTHONPATH"] = str(source_dir) if not pythonpath else f"{source_dir}{os.pathsep}{pythonpath}"
+            return [sys.executable, "-m", "awesome_align.run_align", *args[1:]], env
+
+    searched = ", ".join(str(path) for path in candidates)
+    raise RuntimeError(
+        "Awesome Align executable was not found on PATH, and the SwiftST "
+        f"submodule fallback was not available. Searched: {searched}. "
+        "Run `git submodule update --init --recursive`, install awesome-align, "
+        "or set SWIFTST_AWESOME_ALIGN_DIR/--awesome-align-command."
+    )
+
+
 def _run_awesome_align(command_template: str, pairs: list[tuple[list[str], list[str]]]) -> list[list[tuple[int, int]]]:
     with tempfile.TemporaryDirectory(prefix="swiftst-align-") as tmp_dir:
         tmp_path = Path(tmp_dir)
@@ -110,7 +147,16 @@ def _run_awesome_align(command_template: str, pairs: list[tuple[list[str], list[
         else:
             args = shlex.split(command_template) + [str(input_path), str(output_path)]
 
-        result = subprocess.run(args, text=True, capture_output=True, check=False)
+        args, env = _resolve_awesome_align_args(args)
+        try:
+            result = subprocess.run(args, text=True, capture_output=True, check=False, env=env)
+        except FileNotFoundError as exc:
+            command = " ".join(shlex.quote(arg) for arg in args)
+            raise RuntimeError(
+                "Awesome Align command could not be executed. "
+                f"command: {command}. Install awesome-align, initialize the "
+                "awesome-align submodule, or override --awesome-align-command."
+            ) from exc
         if result.returncode != 0:
             raise RuntimeError(
                 "Awesome Align command failed.\n"

@@ -44,6 +44,7 @@ Optional environment variables:
   USE_EOS_BONUS_REWARD                Enable EOS-only chunk bonus: 0 or 1. Default: 0
   MONOTONICITY_COEF                   Low-monotonicity penalty coefficient. Default: 0.2
   MONOTONICITY_THRESHOLD              Penalize monotonicity below this value. Default: 0.9
+  AWESOME_ALIGN_COMMAND                Optional Awesome Align command template. Default: auto/submodule fallback
   REPETITION_COEF                     Default: 0.2
   EOS_BONUS_COEF                      Default: 0.05
   NLI_MODEL                           Default: joeddav/xlm-roberta-large-xnli
@@ -109,6 +110,7 @@ if [[ "${USE_MONOTONICITY_REWARD}" == "1" || "${USE_REPETITION_REWARD}" == "1" |
 fi
 MONOTONICITY_COEF="${MONOTONICITY_COEF:-0.2}"
 MONOTONICITY_THRESHOLD="${MONOTONICITY_THRESHOLD:-0.9}"
+AWESOME_ALIGN_COMMAND="${AWESOME_ALIGN_COMMAND:-}"
 REPETITION_COEF="${REPETITION_COEF:-0.1}"
 EOS_BONUS_COEF="${EOS_BONUS_COEF:-0.01}"
 NLI_VISIBLE_DEVICES="${NLI_VISIBLE_DEVICES:-}"
@@ -238,6 +240,11 @@ set_args=(
   --set "output.dir='${OUTPUT_DIR}'"
   --set "output.resume_mode='${RESUME_MODE}'"
 )
+
+
+if [[ -n "${AWESOME_ALIGN_COMMAND}" ]]; then
+  set_args+=(--set "reward.awesome_align_command='${AWESOME_ALIGN_COMMAND}'")
+fi
 
 if [[ -n "${RESUME_FROM}" ]]; then
   set_args+=(--set "output.resume_from='${RESUME_FROM}'")

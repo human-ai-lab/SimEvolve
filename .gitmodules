@@ -1,9 +1,6 @@
 [submodule "MAGIC-TTS"]
 	path = MAGIC-TTS
-	url = git@github.com:yongaifadian1/MAGIC-TTS.git
-[submodule "CarelessWhisper-streaming"]
-	path = CarelessWhisper-streaming
-	url = https://github.com/tomer9080/CarelessWhisper-streaming
+	url = https://github.com/yongaifadian1/MAGIC-TTS.git
 [submodule "awesome-align"]
 	path = awesome-align
-	url = git@github.com:neulab/awesome-align.git
+	url = https://github.com/neulab/awesome-align.git

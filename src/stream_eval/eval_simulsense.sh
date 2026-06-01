@@ -309,7 +309,7 @@ PY
     if [[ "${run_comet}" == "1" ]]; then
         if [[ ! -x "${comet_python}" ]]; then
             echo "COMET Python not found: ${comet_python}" >&2
-            echo "Run setup_comet_env.sh first, or set COMET_PYTHON=/path/to/python." >&2
+            echo "Run scripts/setup_comet_env.sh first, or set COMET_PYTHON=/path/to/python." >&2
             exit 1
         fi
 

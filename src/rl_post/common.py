@@ -217,7 +217,7 @@ def load_model_config(path: Path) -> STModelConfig:
         overrides["lora"] = LoraConfigSection(**overrides["lora"])
     if overrides.get("decode") is not None:
         overrides["decode"] = DecodeConfig(**overrides["decode"])
-    for key in ("careless_whisper_source_dir", "prompt_path", "decode_config_path"):
+    for key in ("prompt_path", "decode_config_path"):
         if overrides.get(key) is not None:
             overrides[key] = Path(overrides[key])
     return STModelConfig(**overrides)

@@ -168,13 +168,4 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
         return " ".join(token for token in self._history_text if token) + " "
 
     def _ensure_speech_encoder_cache_state(self) -> None:
-        if (
-            self.use_speech_encoder_kv_cache
-            and self._speech_encoder_cache_state is None
-        ):
-            if self._model is None:
-                raise RuntimeError("SwiftST model is not loaded.")
-
-            self._speech_encoder_cache_state = (
-                self._model.init_speech_encoder_cache_state()
-            )
+        self._speech_encoder_cache_state = None

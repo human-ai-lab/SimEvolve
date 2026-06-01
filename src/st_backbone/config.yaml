@@ -5,18 +5,9 @@ model:
   config_overrides:
     src_lang: en
     tgt_lang: de
-    # Speech encoder backend options:
-    #   whisper: OpenAI Whisper encoder; uses whisper_model, default large-v3.
-    #   careless_whisper: CarelessWhisper streaming encoder; ignores whisper_model
-    #     and uses the careless_whisper_* settings below.
+    # Speech encoder backend: OpenAI Whisper encoder.
     speech_encoder_backend: whisper
     whisper_model: large-v3
-    careless_whisper_source_dir: CarelessWhisper-streaming
-    careless_whisper_model: large-v2
-    careless_whisper_chunk_size_ms: 300
-    careless_whisper_multilingual: true
-    careless_whisper_varying_chunk_size: false
-    careless_whisper_use_causal_mask: true
     llm_path: Qwen/Qwen3-8B
     prompt_path: src/st_backbone/st_prompt.json
     decode_config_path: null

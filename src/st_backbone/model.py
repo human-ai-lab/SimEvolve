@@ -5,8 +5,6 @@ import json
 import logging
 import math
 import os
-import sys
-import types
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -47,13 +45,6 @@ class StreamingSTState:
     past_key_values: Any | None = None
 
 
-@dataclass
-class CarelessWhisperEncoderCacheState:
-    kv_cache: dict[Any, Tensor] = field(default_factory=dict)
-    hooks: list[Any] = field(default_factory=list)
-    encoder_output: Tensor | None = None
-
-
 @dataclass(kw_only=True)
 class LoraConfigSection:
     rank: int = 16
@@ -83,12 +74,6 @@ class STModelConfig:
     tgt_lang: str = "de"
     speech_encoder_backend: str = "whisper"
     whisper_model: str = "large-v3"
-    careless_whisper_source_dir: Path = Path("CarelessWhisper-streaming")
-    careless_whisper_model: str = "large-v2"
-    careless_whisper_chunk_size_ms: int = 300
-    careless_whisper_multilingual: bool = True
-    careless_whisper_varying_chunk_size: bool = False
-    careless_whisper_use_causal_mask: bool = True
     llm_path: str = "Qwen/Qwen3-8B"
     prompt_path: Path | None = None
     decode_config_path: Path | None = None
@@ -380,7 +365,7 @@ class STModel(nn.Module):
         src_lang: str | None = None,
         tgt_lang: str | None = None,
         decode_config: DecodeConfig | None = None,
-        speech_encoder_cache_state: CarelessWhisperEncoderCacheState | None = None,
+        speech_encoder_cache_state: Any | None = None,
     ) -> tuple[Tensor, StreamingSTState]:
         src_lang = src_lang or self.config.src_lang
         tgt_lang = tgt_lang or self.config.tgt_lang
@@ -442,10 +427,9 @@ class STModel(nn.Module):
         self,
         waveforms: list[Tensor],
         *,
-        encoder_cache_state: CarelessWhisperEncoderCacheState | None = None,
+        encoder_cache_state: Any | None = None,
     ) -> Tensor:
-        if encoder_cache_state is not None:
-            return self.encode_speech_cached(waveforms, encoder_cache_state)
+        del encoder_cache_state
 
         features, feature_lens = self.extract_features(waveforms)
 
@@ -456,14 +440,7 @@ class STModel(nn.Module):
 
         max_len = int(feature_lens.max().item())
         max_len = max(1, min(max_len, features.size(-1) // 2))
-        if _is_careless_whisper_backend(self.config):
-            encoder_output = self.audio_encoder(
-                features,
-                index=[0, max_len],
-                mask=self.config.careless_whisper_use_causal_mask,
-            )
-        else:
-            encoder_output = self.audio_encoder(features)
+        encoder_output = self.audio_encoder(features)
 
         return encoder_output[:, :max_len, :]
 
@@ -472,14 +449,9 @@ class STModel(nn.Module):
         waveforms: list[Tensor],
         current_num_samples: int,
         *,
-        encoder_cache_state: CarelessWhisperEncoderCacheState | None = None,
+        encoder_cache_state: Any | None = None,
     ) -> Tensor:
-        if encoder_cache_state is not None:
-            return self.encode_speech_context_cached(
-                waveforms,
-                current_num_samples,
-                encoder_cache_state,
-            )
+        del encoder_cache_state
 
         encoder_output = self.encode_speech(waveforms)
         current_len = max(
@@ -489,128 +461,11 @@ class STModel(nn.Module):
 
         return encoder_output[:, -current_len:, :]
 
-    def init_speech_encoder_cache_state(self) -> CarelessWhisperEncoderCacheState:
-        state = CarelessWhisperEncoderCacheState()
-        if not _is_careless_whisper_backend(self.config):
-            return state
+    def init_speech_encoder_cache_state(self) -> None:
+        return None
 
-        audio_ctx = int(self.audio_encoder.positional_embedding.size(0))
-
-        def save_to_cache(module: nn.Module, _: object, output: Tensor) -> Tensor:
-            if module not in state.kv_cache or output.shape[1] > audio_ctx:
-                state.kv_cache[module] = output
-            else:
-                state.kv_cache[module] = torch.cat(
-                    [state.kv_cache[module], output], dim=1
-                ).detach()
-
-            return state.kv_cache[module]
-
-        for module in self.audio_encoder.modules():
-            if _is_kv_cache_attention_module(module):
-                state.hooks.append(module.key.register_forward_hook(save_to_cache))
-                state.hooks.append(module.value.register_forward_hook(save_to_cache))
-
-        return state
-
-    def clear_speech_encoder_cache_state(
-        self, state: CarelessWhisperEncoderCacheState | None
-    ) -> None:
-        if state is None:
-            return
-
-        for hook in state.hooks:
-            hook.remove()
-
-        state.hooks.clear()
-        state.kv_cache.clear()
-        state.encoder_output = None
-
-    def encode_speech_cached(
-        self,
-        waveforms: list[Tensor],
-        state: CarelessWhisperEncoderCacheState,
-    ) -> Tensor:
-        if len(waveforms) != 1:
-            raise ValueError("Cached CarelessWhisper streaming encoding requires batch size 1.")
-        if not state.hooks:
-            return self.encode_speech(waveforms)
-
-        features, feature_lens = self.extract_features(waveforms)
-
-        if self.dtype == torch.float16:
-            features = features.half()
-        elif self.dtype == torch.bfloat16:
-            features = features.bfloat16()
-
-        target_len = int(feature_lens.max().item())
-        target_len = max(1, min(target_len, features.size(-1) // 2))
-
-        previous_stream_mode = getattr(self.audio_encoder, "use_stream", None)
-        previous_gran = getattr(self.audio_encoder, "gran", None)
-        previous_extra_gran_blocks = getattr(
-            self.audio_encoder, "extra_gran_blocks", None
-        )
-        if hasattr(self.audio_encoder, "_use_stream"):
-            self.audio_encoder._use_stream(True)
-
-        try:
-            while _cached_encoder_output_len(state) < target_len:
-                before_len = _cached_encoder_output_len(state)
-                remaining_len = target_len - before_len
-                if previous_gran is not None:
-                    self.audio_encoder.gran = min(int(previous_gran), remaining_len)
-                if (
-                    previous_gran is not None
-                    and previous_extra_gran_blocks is not None
-                    and before_len == 0
-                    and self.audio_encoder.gran * (1 + int(previous_extra_gran_blocks))
-                    > remaining_len
-                ):
-                    self.audio_encoder.extra_gran_blocks = 0
-
-                encoder_output = self.audio_encoder(
-                    features,
-                    kv_cache=state.kv_cache,
-                    mask=None,
-                )
-                if encoder_output.size(1) == 0:
-                    break
-
-                state.encoder_output = (
-                    encoder_output
-                    if state.encoder_output is None
-                    else torch.cat([state.encoder_output, encoder_output], dim=1)
-                )
-
-                if _cached_encoder_output_len(state) <= before_len:
-                    break
-        finally:
-            if previous_stream_mode is not None and hasattr(self.audio_encoder, "_use_stream"):
-                self.audio_encoder._use_stream(bool(previous_stream_mode))
-            if previous_gran is not None:
-                self.audio_encoder.gran = previous_gran
-            if previous_extra_gran_blocks is not None:
-                self.audio_encoder.extra_gran_blocks = previous_extra_gran_blocks
-
-        if state.encoder_output is None:
-            raise RuntimeError("CarelessWhisper encoder KV cache produced no output.")
-
-        return state.encoder_output[:, :target_len]
-
-    def encode_speech_context_cached(
-        self,
-        waveforms: list[Tensor],
-        current_num_samples: int,
-        state: CarelessWhisperEncoderCacheState,
-    ) -> Tensor:
-        encoder_output = self.encode_speech_cached(waveforms, state)
-        current_len = max(
-            1, math.ceil(current_num_samples / (self.processor.hop_length * 2))
-        )
-        current_len = min(current_len, encoder_output.size(1))
-
-        return encoder_output[:, -current_len:, :]
+    def clear_speech_encoder_cache_state(self, state: Any | None) -> None:
+        del state
 
     def extract_features(self, waveforms: list[Tensor]) -> tuple[Tensor, Tensor]:
         mels = []
@@ -891,18 +746,10 @@ class STModel(nn.Module):
 
 def create_st_model(config: STModelConfig) -> STModel:
     torch_dtype = _resolve_torch_dtype(config.torch_dtype)
-    speech_encoder_backend = _normalize_speech_encoder_backend(
-        config.speech_encoder_backend
+    _normalize_speech_encoder_backend(config.speech_encoder_backend)
+    processor, audio_encoder, encoder_dim = _build_openai_whisper_encoder(
+        config, torch_dtype
     )
-
-    if speech_encoder_backend == "careless_whisper":
-        processor, audio_encoder, encoder_dim = _build_careless_whisper_encoder(
-            config, torch_dtype
-        )
-    else:
-        processor, audio_encoder, encoder_dim = _build_openai_whisper_encoder(
-            config, torch_dtype
-        )
 
     if config.freeze_encoder:
         audio_encoder.requires_grad_(False)
@@ -924,40 +771,6 @@ def create_st_model(config: STModelConfig) -> STModel:
     _configure_trainable_parameters(model)
 
     return model
-
-
-def _build_careless_whisper_encoder(
-    config: STModelConfig, torch_dtype: torch.dtype
-) -> tuple[WhisperFrontend, nn.Module, int]:
-    whisper_rt = _import_careless_whisper(config.careless_whisper_source_dir)
-    from whisper_rt.audio import HOP_LENGTH, N_SAMPLES, log_mel_spectrogram, pad_or_trim
-
-    model = whisper_rt.load_streaming_model(
-        name=config.careless_whisper_model,
-        gran=config.careless_whisper_chunk_size_ms,
-        multilingual=config.careless_whisper_multilingual,
-        varying_chunk_size=config.careless_whisper_varying_chunk_size,
-        device="cpu",
-    )
-
-    audio_encoder = model.encoder
-    if hasattr(audio_encoder, "_use_stream"):
-        audio_encoder._use_stream(False)
-    if hasattr(audio_encoder, "_use_mask"):
-        audio_encoder._use_mask(config.careless_whisper_use_causal_mask)
-
-    audio_encoder.to(dtype=torch_dtype)
-    _keep_whisper_layer_norms_fp32(audio_encoder)
-    encoder_dim = int(model.dims.n_audio_state)
-    frontend = WhisperFrontend(
-        log_mel_spectrogram=log_mel_spectrogram,
-        pad_or_trim=pad_or_trim,
-        n_samples=int(N_SAMPLES),
-        hop_length=int(HOP_LENGTH),
-        n_mels=int(model.dims.n_mels),
-    )
-
-    return frontend, audio_encoder, encoder_dim
 
 
 def _build_openai_whisper_encoder(
@@ -982,28 +795,19 @@ def _build_openai_whisper_encoder(
     return frontend, audio_encoder, encoder_dim
 
 
-def _is_careless_whisper_backend(config: STModelConfig) -> bool:
-    return _normalize_speech_encoder_backend(
-        config.speech_encoder_backend
-    ) == "careless_whisper"
-
-
 def _normalize_speech_encoder_backend(backend: str) -> str:
     normalized = backend.lower().replace("-", "_")
     if normalized in {"whisper", "openai_whisper", "openaiwhisper"}:
         return "whisper"
-    if normalized in {"careless_whisper", "carelesswhisper"}:
-        return "careless_whisper"
 
     raise ValueError(
         "Unsupported speech_encoder_backend "
-        f"{backend!r}. Expected 'whisper' or 'careless_whisper'."
+        f"{backend!r}. Expected 'whisper'."
     )
 
 
 def _keep_whisper_layer_norms_fp32(module: nn.Module) -> None:
-    # CarelessWhisper's LayerNorm casts activations to fp32 internally, so its
-    # parameters must stay fp32 even when the rest of the encoder runs in bf16.
+    # Whisper LayerNorm parameters should stay fp32 when the encoder runs in bf16.
     for child in module.modules():
         if isinstance(child, nn.LayerNorm):
             child.float()
@@ -1013,17 +817,6 @@ def _module_parameter_dtype(module: nn.Module, fallback: torch.dtype) -> torch.d
     for parameter in module.parameters():
         return parameter.dtype
     return fallback
-
-
-def _is_kv_cache_attention_module(module: nn.Module) -> bool:
-    return all(hasattr(module, name) for name in ("query", "key", "value"))
-
-
-def _cached_encoder_output_len(state: CarelessWhisperEncoderCacheState) -> int:
-    if state.encoder_output is None:
-        return 0
-
-    return int(state.encoder_output.size(1))
 
 
 def _decode_generation_kwargs(cfg: DecodeConfig) -> dict[str, object]:
@@ -1106,72 +899,6 @@ def _past_key_values_len(past_key_values: Any | None) -> int:
             return int(first_layer[0].shape[-2])
 
     return 0
-
-
-def _import_careless_whisper(source_dir: Path) -> Any:
-    source_dir = source_dir.expanduser()
-    if not source_dir.is_absolute():
-        source_dir = (Path.cwd() / source_dir).resolve()
-
-    if not source_dir.is_dir():
-        raise FileNotFoundError(
-            f"CarelessWhisper source directory not found: {source_dir}"
-        )
-
-    source_dir_str = str(source_dir)
-    if source_dir_str not in sys.path:
-        sys.path.insert(0, source_dir_str)
-
-    _install_careless_whisper_import_shims()
-
-    try:
-        import whisper_rt
-    except ImportError as ex:
-        raise RuntimeError(
-            "Could not import CarelessWhisper. Ensure the repository exists at "
-            f"{source_dir} and its runtime dependencies are installed."
-        ) from ex
-
-    return whisper_rt
-
-
-def _install_careless_whisper_import_shims() -> None:
-    """Let SwiftST import CarelessWhisper as an encoder without mic/training deps."""
-    try:
-        import pyaudio  # noqa: F401
-    except ImportError:
-        if "pyaudio" not in sys.modules:
-            pyaudio_shim = types.ModuleType("pyaudio")
-            pyaudio_shim.paInt16 = 8
-
-            class MissingPyAudio:
-                def __init__(self, *args: object, **kwargs: object) -> None:
-                    raise RuntimeError(
-                        "PyAudio is required for CarelessWhisper microphone "
-                        "streaming. Install PyAudio to use microphone input."
-                    )
-
-            pyaudio_shim.PyAudio = MissingPyAudio
-            sys.modules["pyaudio"] = pyaudio_shim
-
-    try:
-        import pytorch_lightning  # noqa: F401
-    except ImportError:
-        if "pytorch_lightning" not in sys.modules:
-            lightning_shim = types.ModuleType("pytorch_lightning")
-            lightning_shim.LightningModule = nn.Module
-            sys.modules["pytorch_lightning"] = lightning_shim
-
-
-def register_st_model_configs(container: DependencyContainer) -> None:
-    if "speech_to_text_base" in set(container.iter_keys(STModelConfig)):
-        return
-
-    arch = ConfigRegistrar(container, STModelConfig)
-
-    @arch("speech_to_text_base")
-    def speech_to_text_base() -> STModelConfig:
-        return STModelConfig()
 
 
 def _build_llm(

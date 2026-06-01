@@ -147,7 +147,7 @@ class XCometRewardScorer(RewardScorer):
             python = Path.cwd() / python
         if not python.is_file():
             raise RuntimeError(
-                f"COMET Python interpreter not found: {python}. Run setup_comet_env.sh first, "
+                f"COMET Python interpreter not found: {python}. Run scripts/setup_comet_env.sh first, "
                 "or set reward.comet_python to the .comet-venv Python path."
             )
 

@@ -37,7 +37,10 @@ SpaCy-tokenized `source ||| target` pairs, and `{output}` is where the command
 should write one alignment line per input pair, using Awesome Align's `i-j`
 format. By default the launcher uses `bert-base-multilingual-cased` for both
 `--model_name_or_path` and `--tokenizer_name`, which avoids Awesome Align's
-unsupported new-tokenizer path.
+unsupported new-tokenizer path. If `awesome-align` is not installed on `PATH`,
+SwiftST automatically falls back to the `awesome-align` submodule and runs it
+with the current Python interpreter. Set `SWIFTST_AWESOME_ALIGN_DIR` or pass
+`--awesome-align-command` to override this resolution.
 
 `scores.json` keys:
 
