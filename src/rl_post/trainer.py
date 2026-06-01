@@ -44,6 +44,7 @@ from .common import (
     update_policy,
     update_progress_bar,
     validation_lang_pair_metrics,
+    validation_source_metrics,
     resolve_device,
 )
 from .reward import RewardScorer
@@ -102,6 +103,45 @@ def _rollout_lang_pair_metrics(rollouts: list[Any]) -> dict[str, float]:
     }
 
 
+def _source_key(sample: dict[str, Any]) -> str:
+    dataset = str(sample.get("dataset", "") or "unknown")
+    lang_pair = str(sample.get("lang_pair", ""))
+    if not lang_pair:
+        lang_pair = f"{sample.get('src_lang', '')}-{sample.get('tgt_lang', '')}"
+    return f"{dataset}:{lang_pair}"
+
+
+def _limit_validation_samples(samples: list[dict[str, Any]], limit: Any) -> list[dict[str, Any]]:
+    if limit is None:
+        return samples
+    max_samples = int(limit)
+    if max_samples <= 0:
+        return []
+    if len(samples) <= max_samples:
+        return samples
+
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for sample in samples:
+        grouped.setdefault(_source_key(sample), []).append(sample)
+
+    selected: list[dict[str, Any]] = []
+    group_values = list(grouped.values())
+    offset = 0
+    while len(selected) < max_samples:
+        added = False
+        for group in group_values:
+            if offset < len(group):
+                selected.append(group[offset])
+                added = True
+                if len(selected) >= max_samples:
+                    break
+        if not added:
+            break
+        offset += 1
+
+    return selected
+
+
 @torch.no_grad()
 def validate_streaming(
     model: STModel,
@@ -113,10 +153,7 @@ def validate_streaming(
     valid_cfg = cfg.get("validation", {})
     model.eval()
 
-    samples = list(dataset._samples)
-    limit = valid_cfg.get("num_samples")
-    if limit is not None:
-        samples = samples[: int(limit)]
+    samples = _limit_validation_samples(list(dataset._samples), valid_cfg.get("num_samples"))
 
     decode_cfg = make_validation_decode_config(cfg)
     rows: list[dict[str, Any]] = []
@@ -146,6 +183,8 @@ def validate_streaming(
                     "ref": prepared["target_text"],
                     "src_lang": prepared["src_lang"],
                     "tgt_lang": prepared["tgt_lang"],
+                    "dataset": sample.get("dataset", ""),
+                    "manifest_root": sample.get("manifest_root", ""),
                 }
             )
             if valid_progress is not None:
@@ -168,10 +207,7 @@ def validate_offline(
     valid_cfg = cfg.get("validation", {})
     model.eval()
 
-    samples = list(dataset._samples)
-    limit = valid_cfg.get("num_samples")
-    if limit is not None:
-        samples = samples[: int(limit)]
+    samples = _limit_validation_samples(list(dataset._samples), valid_cfg.get("num_samples"))
 
     decode_cfg = make_validation_decode_config(cfg)
     rows: list[dict[str, Any]] = []
@@ -190,6 +226,8 @@ def validate_offline(
                     "ref": prepared["target_text"],
                     "src_lang": prepared["src_lang"],
                     "tgt_lang": prepared["tgt_lang"],
+                    "dataset": sample.get("dataset", ""),
+                    "manifest_root": sample.get("manifest_root", ""),
                 }
             )
             if valid_progress is not None:
@@ -236,6 +274,7 @@ def _score_and_save_validation_rows(
         reward_scorer.name: reward_score,
         **bleu_metrics,
         **validation_lang_pair_metrics(rows, reward_scorer.name),
+        **validation_source_metrics(rows, reward_scorer.name),
     }
 
     logger.info(

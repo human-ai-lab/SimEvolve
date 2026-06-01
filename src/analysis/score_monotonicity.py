@@ -124,6 +124,9 @@ def _run_awesome_align(command_template: str, pairs: list[tuple[list[str], list[
         else:
             lines = [line for line in result.stdout.splitlines() if line.strip()]
 
+    while len(lines) > len(pairs) and lines[-1].strip() == "":
+        lines.pop()
+
     if len(lines) != len(pairs):
         raise RuntimeError(f"Awesome Align returned {len(lines)} alignment line(s) for {len(pairs)} pair(s).")
     return [parse_alignment_line(line) for line in lines]

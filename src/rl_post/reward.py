@@ -278,7 +278,30 @@ class MonotonicityRewardScorer:
 
             if not pairs:
                 continue
-            alignments = self._run_awesome_align(self.command, pairs)
+            try:
+                alignments = self._run_awesome_align(self.command, pairs)
+            except RuntimeError as exc:
+                logger.warning(
+                    "Monotonicity Awesome Align failed for %d pair(s) in %s-%s; retrying individually. error=%s",
+                    len(pairs),
+                    src_lang,
+                    tgt_lang,
+                    exc,
+                )
+                alignments = []
+                for pair_index, pair in zip(pair_indices, pairs, strict=True):
+                    try:
+                        pair_alignments = self._run_awesome_align(self.command, [pair])
+                    except RuntimeError as pair_exc:
+                        logger.warning(
+                            "Monotonicity Awesome Align failed for rollout %d; using invalid score %.6f. error=%s",
+                            pair_index,
+                            self.invalid_value,
+                            pair_exc,
+                        )
+                        alignments.append([])
+                    else:
+                        alignments.append(pair_alignments[0])
             for index, alignment in zip(pair_indices, alignments, strict=True):
                 raw_score = self._spearman_from_alignments(alignment)
                 scores[index] = self.invalid_value if raw_score is None else (float(raw_score) + 1.0) / 2.0
@@ -512,6 +535,7 @@ class CompositeRewardScorer(RewardScorer):
         reward_cfg = cfg.get("reward", {})
         self.comet_weight = float(reward_cfg.get("comet_weight", 1.0))
         self.monotonicity_coef = float(reward_cfg.get("monotonicity_coef", 0.2))
+        self.monotonicity_threshold = float(reward_cfg.get("monotonicity_threshold", 0.9))
         self.repetition_coef = float(reward_cfg.get("repetition_coef", 0.2))
         self.eos_bonus_coef = float(reward_cfg.get("eos_bonus_coef", 0.05))
 
@@ -560,15 +584,17 @@ class CompositeRewardScorer(RewardScorer):
             eos_bonus_scores,
             strict=True,
         ):
+            monotonicity_penalty = max(0.0, self.monotonicity_threshold - float(monotonicity))
             total = (
                 self.comet_weight * float(comet)
-                + self.monotonicity_coef * float(monotonicity)
+                - self.monotonicity_coef * monotonicity_penalty
                 - self.repetition_coef * float(repetition)
                 + self.eos_bonus_coef * float(eos_bonus)
             )
             components = {
                 "comet": float(comet),
                 "monotonicity": float(monotonicity),
+                "monotonicity_penalty": float(monotonicity_penalty),
                 "repetition": float(repetition),
                 "eos_bonus": float(eos_bonus),
                 "total": float(total),
@@ -577,10 +603,14 @@ class CompositeRewardScorer(RewardScorer):
             totals.append(float(total))
 
         logger.info(
-            "Composite reward mean: total=%.6f comet=%.6f monotonicity=%.6f repetition=%.6f eos_bonus=%.6f",
+            "Composite reward mean: total=%.6f comet=%.6f monotonicity=%.6f monotonicity_penalty=%.6f repetition=%.6f eos_bonus=%.6f",
             _mean(totals),
             _mean([float(score) for score in comet_scores]),
             _mean([float(score) for score in monotonicity_scores]),
+            _mean([
+                max(0.0, self.monotonicity_threshold - float(score))
+                for score in monotonicity_scores
+            ]),
             _mean([float(score) for score in repetition_scores]),
             _mean([float(score) for score in eos_bonus_scores]),
         )

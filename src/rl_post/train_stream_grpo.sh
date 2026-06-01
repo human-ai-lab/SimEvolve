@@ -34,7 +34,7 @@ Optional environment variables:
   USE_REFERENCE_MODEL                 Load reference model for KL. Default: false
   USE_KL                              Apply KL penalty. Default: same as USE_REFERENCE_MODEL
   KL_COEF                             Default: 0.02, ignored when USE_KL=false or USE_REFERENCE_MODEL=false
-  LR                                  Default: 1.0e-6
+  LR                                  Default: 5.0e-6
   VALIDATE_EVERY_N_STEPS              Default: 400
   VALIDATION_NUM_SAMPLES              Default: 1000
   RESUME_MODE                         allow, never, or require. Default: allow
@@ -42,7 +42,8 @@ Optional environment variables:
   USE_MONOTONICITY_REWARD             Enable monotonicity reward: 0 or 1. Default: 0
   USE_REPETITION_REWARD               Enable adjacent-chunk NLI repetition penalty: 0 or 1. Default: 0
   USE_EOS_BONUS_REWARD                Enable EOS-only chunk bonus: 0 or 1. Default: 0
-  MONOTONICITY_COEF                   Default: 0.2
+  MONOTONICITY_COEF                   Low-monotonicity penalty coefficient. Default: 0.2
+  MONOTONICITY_THRESHOLD              Penalize monotonicity below this value. Default: 0.9
   REPETITION_COEF                     Default: 0.2
   EOS_BONUS_COEF                      Default: 0.05
   NLI_MODEL                           Default: joeddav/xlm-roberta-large-xnli
@@ -73,11 +74,11 @@ WANDB_PROJECT="${WANDB_PROJECT:-SwiftST}"
 SAMPLING_ALPHA="${SAMPLING_ALPHA:-0.5}"
 SAMPLING_UNIT="${SAMPLING_UNIT:-lang_pair}"
 MAX_NUM_FRAMES_PER_BATCH="${MAX_NUM_FRAMES_PER_BATCH:-400000}"
-ROLLOUT_BATCH_SIZE="${ROLLOUT_BATCH_SIZE:-8}"
-GROUP_SIZE="${GROUP_SIZE:-6}"
+ROLLOUT_BATCH_SIZE="${ROLLOUT_BATCH_SIZE:-12}"
+GROUP_SIZE="${GROUP_SIZE:-8}"
 MAX_STEPS="${MAX_STEPS:-20000}"
 UPDATE_EPOCHS="${UPDATE_EPOCHS:-10}"
-LOGPROB_MICRO_BATCH_SIZE="${LOGPROB_MICRO_BATCH_SIZE:-4}"
+LOGPROB_MICRO_BATCH_SIZE="${LOGPROB_MICRO_BATCH_SIZE:-2}"
 USE_REFERENCE_MODEL="${USE_REFERENCE_MODEL:-false}"
 USE_KL="${USE_KL:-${USE_REFERENCE_MODEL}}"
 if [[ "${USE_REFERENCE_MODEL}" != "true" ]]; then
@@ -88,8 +89,8 @@ EFFECTIVE_KL_COEF="${KL_COEF}"
 if [[ "${USE_KL}" != "true" ]]; then
   EFFECTIVE_KL_COEF="0.0"
 fi
-LR="${LR:-1.0e-6}"
-VALIDATE_EVERY_N_STEPS="${VALIDATE_EVERY_N_STEPS:-400}"
+LR="${LR:-5.0e-6}"
+VALIDATE_EVERY_N_STEPS="${VALIDATE_EVERY_N_STEPS:-500}"
 VALIDATION_NUM_SAMPLES="${VALIDATION_NUM_SAMPLES:-1000}"
 RESUME_MODE="${RESUME_MODE:-allow}"
 RESUME_FROM="${RESUME_FROM:-}"
@@ -107,8 +108,9 @@ if [[ "${USE_MONOTONICITY_REWARD}" == "1" || "${USE_REPETITION_REWARD}" == "1" |
   REWARD_SCORER="composite"
 fi
 MONOTONICITY_COEF="${MONOTONICITY_COEF:-0.2}"
-REPETITION_COEF="${REPETITION_COEF:-0.2}"
-EOS_BONUS_COEF="${EOS_BONUS_COEF:-0.05}"
+MONOTONICITY_THRESHOLD="${MONOTONICITY_THRESHOLD:-0.9}"
+REPETITION_COEF="${REPETITION_COEF:-0.1}"
+EOS_BONUS_COEF="${EOS_BONUS_COEF:-0.01}"
 NLI_VISIBLE_DEVICES="${NLI_VISIBLE_DEVICES:-}"
 NLI_DEVICE="${NLI_DEVICE:-auto}"
 NLI_MODEL="${NLI_MODEL:-joeddav/xlm-roberta-large-xnli}"
@@ -211,6 +213,7 @@ set_args=(
   --set "reward.repetition_enabled=${USE_REPETITION_REWARD}"
   --set "reward.eos_bonus_enabled=${USE_EOS_BONUS_REWARD}"
   --set "reward.monotonicity_coef=${MONOTONICITY_COEF}"
+  --set "reward.monotonicity_threshold=${MONOTONICITY_THRESHOLD}"
   --set "reward.repetition_coef=${REPETITION_COEF}"
   --set "reward.eos_bonus_coef=${EOS_BONUS_COEF}"
   --set "reward.comet_python='${COMET_PYTHON}'"
@@ -260,6 +263,7 @@ echo "  xcomet request:${COMET_REQUEST_SIZE}"
 echo "  reward:       ${REWARD_SCORER}"
 echo "  reward flags: mono=${USE_MONOTONICITY_REWARD}, rep=${USE_REPETITION_REWARD}, eos=${USE_EOS_BONUS_REWARD}"
 echo "  aux coefs:    mono=${MONOTONICITY_COEF}, rep=${REPETITION_COEF}, eos=${EOS_BONUS_COEF}"
+echo "  mono thresh:  ${MONOTONICITY_THRESHOLD}"
 if [[ "${USE_REPETITION_REWARD}" == "1" ]]; then
   echo "  nli gpu:      ${NLI_VISIBLE_DEVICES:-inherit}"
   echo "  nli model:    ${NLI_MODEL}"

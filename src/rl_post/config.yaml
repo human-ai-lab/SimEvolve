@@ -24,7 +24,7 @@ dataset:
 
 rollout:
   # Fixed streaming chunk size requested by the user.
-  chunk_size_seconds: 1.0
+  chunk_size_seconds: 2.0
   group_size: 6
   # Maximum number of source utterances per rollout step.
   batch_size: 4
@@ -46,6 +46,7 @@ reward:
   # Validation and best-checkpoint selection still use XCOMET only.
   comet_weight: 1.0
   monotonicity_coef: 0.2
+  monotonicity_threshold: 0.9
   repetition_coef: 0.2
   eos_bonus_coef: 0.05
   validation_scorer: xcomet

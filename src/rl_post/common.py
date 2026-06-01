@@ -366,6 +366,21 @@ def validation_lang_pair_metrics(rows: list[dict[str, Any]], reward_name: str) -
     }
 
 
+def validation_source_metrics(rows: list[dict[str, Any]], reward_name: str) -> dict[str, float]:
+    grouped_rewards: dict[str, list[float]] = {}
+    for row in rows:
+        if reward_name not in row:
+            continue
+        dataset = str(row.get("dataset", "") or "unknown")
+        lang_pair = f"{row.get('src_lang', '')}-{row.get('tgt_lang', '')}"
+        grouped_rewards.setdefault(f"{dataset}:{lang_pair}", []).append(float(row[reward_name]))
+
+    return {
+        f"reward_source/{metric_key(source)}": mean(rewards)
+        for source, rewards in grouped_rewards.items()
+    }
+
+
 def save_validation_rows(rows: list[dict[str, Any]], path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as f:
