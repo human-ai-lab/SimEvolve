@@ -30,8 +30,8 @@ dist/
 *.tar.gz
 
 # Training data and outputs
-data/*
-!data/.gitkeep
+data
+data/
 checkpoints/*
 !checkpoints/.gitkeep
 outputs/
