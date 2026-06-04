@@ -30,9 +30,10 @@ dist/
 *.tar.gz
 
 # Training data and outputs
-data
-data/
-checkpoints/
+data/*
+!data/.gitkeep
+checkpoints/*
+!checkpoints/.gitkeep
 outputs/
 exp_results/
 demo_metrics.jsonl
