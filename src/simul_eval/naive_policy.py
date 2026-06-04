@@ -4,7 +4,7 @@ import logging
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import numpy as np
 import torch
@@ -16,7 +16,6 @@ from simuleval.utils import entrypoint
 from transformers import StoppingCriteriaList
 
 from st_backbone.model import (
-    CarelessWhisperEncoderCacheState,
     DecodeConfig,
     StopOnTokens,
     _decode_generation_kwargs,
@@ -46,7 +45,7 @@ class SwiftSTNaivePolicy(SpeechToTextAgent):
         self.source_language = args.source_language
         self.target_language = args.target_language
         self.use_speech_encoder_kv_cache = args.use_speech_encoder_kv_cache
-        self._speech_encoder_cache_state: CarelessWhisperEncoderCacheState | None = None
+        self._speech_encoder_cache_state: Any | None = None
         self._speech_context_audio: torch.Tensor | None = None
         self._processed_source_samples = 0
         self._history_text: list[str] = []
@@ -249,13 +248,7 @@ class SwiftSTNaivePolicy(SpeechToTextAgent):
         return " ".join(token for token in self._history_text if token) + " "
 
     def _ensure_speech_encoder_cache_state(self) -> None:
-        if self.use_speech_encoder_kv_cache and self._speech_encoder_cache_state is None:
-            if self._model is None:
-                raise RuntimeError("SwiftST model is not loaded.")
-            self._speech_encoder_cache_state = self._model.init_speech_encoder_cache_state()
+        self._speech_encoder_cache_state = None
 
     def _clear_speech_encoder_cache_state(self) -> None:
-        if self._model is not None and self._speech_encoder_cache_state is not None:
-            self._model.clear_speech_encoder_cache_state(self._speech_encoder_cache_state)
-
         self._speech_encoder_cache_state = None

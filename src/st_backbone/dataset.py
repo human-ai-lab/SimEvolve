@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import logging
 import mmap
 import random
@@ -49,10 +50,11 @@ class STBatch(SupportsDeviceTransfer):
 
 @dataclass(kw_only=True)
 class STTrainDatasetConfig:
-    """Configuration for TSV-manifest speech-to-text training data."""
+    """Configuration for manifest-based speech-to-text training data."""
     manifest_root: Path = field(default_factory=Path)
     audio_root: Path | None = None
     manifest_list: Path | None = None
+    manifest_format: str = "auto"
     splits: str = "train"
     default_train_split: str = "train_st"
     default_valid_split: str = "dev_st"
@@ -182,24 +184,15 @@ class STTrainDataset:
             source_samples: list[dict[str, str]] = []
 
             for split in self._split_names:
-                tsv_path = self._resolve_split_path(source, split)
+                manifest_path = self._resolve_split_path(source, split)
 
-                if tsv_path is None:
+                if manifest_path is None:
                     raise FileNotFoundError(
                         "Dataset manifest not found under "
                         f"{source['manifest_root']} for split `{split}`."
                     )
 
-                with tsv_path.open() as f:
-                    reader = csv.DictReader(
-                        f,
-                        delimiter="\t",
-                        quotechar=None,
-                        doublequote=False,
-                        lineterminator="\n",
-                        quoting=csv.QUOTE_NONE,
-                    )
-                    split_samples = [dict(row) for row in reader]
+                split_samples = self._load_manifest(manifest_path, source)
 
                 for sample in split_samples:
                     if not sample.get(self.KEY_SRC_LANG):
@@ -517,6 +510,7 @@ class STTrainDataset:
                     "tgt_lang": tgt_lang,
                     "manifest_root": self.config.manifest_root,
                     "audio_root": self.config.audio_root or self.config.manifest_root,
+                    "manifest_format": self.config.manifest_format,
                     "train_split": "",
                     "valid_split": "",
                 }
@@ -537,6 +531,8 @@ class STTrainDataset:
                         "tgt_lang": tgt_lang,
                         "manifest_root": manifest_root,
                         "audio_root": Path(audio_root).expanduser().resolve(),
+                        "manifest_format": row.get("manifest_format")
+                        or self.config.manifest_format,
                         "train_split": row.get("train_split", ""),
                         "valid_split": row.get("valid_split", ""),
                     }
@@ -550,18 +546,84 @@ class STTrainDataset:
     def _resolve_split_path(self, source: dict[str, Any], split: str) -> Path | None:
         manifest_root = source["manifest_root"]
         for candidate in self._candidate_split_names(source, split):
-            path = manifest_root / f"{candidate}.tsv"
-            if path.is_file():
-                if candidate != split:
-                    logger.info(
-                        "Using fallback split `%s` for requested split `%s` under %s.",
-                        candidate,
-                        split,
-                        manifest_root,
-                    )
-                return path
+            for suffix in self._manifest_suffixes(source):
+                path = manifest_root / f"{candidate}.{suffix}"
+                if path.is_file():
+                    if candidate != split:
+                        logger.info(
+                            "Using fallback split `%s` for requested split `%s` under %s.",
+                            candidate,
+                            split,
+                            manifest_root,
+                        )
+                    return path
 
         return None
+
+    def _manifest_suffixes(self, source: dict[str, Any]) -> tuple[str, ...]:
+        manifest_format = str(source.get("manifest_format") or "auto").lower()
+        if manifest_format == "auto":
+            return ("tsv", "jsonl")
+        if manifest_format in {"tsv", "jsonl"}:
+            return (manifest_format,)
+
+        raise ValueError("`manifest_format` must be one of: auto, tsv, jsonl.")
+
+    def _load_manifest(
+        self, manifest_path: Path, source: dict[str, Any]
+    ) -> list[dict[str, str]]:
+        if manifest_path.suffix == ".tsv":
+            return self._load_tsv_manifest(manifest_path)
+        if manifest_path.suffix == ".jsonl":
+            return self._load_jsonl_manifest(manifest_path, source)
+
+        raise ValueError(f"Unsupported ST manifest format: {manifest_path}")
+
+    def _load_tsv_manifest(self, manifest_path: Path) -> list[dict[str, str]]:
+        with manifest_path.open() as f:
+            reader = csv.DictReader(
+                f,
+                delimiter="\t",
+                quotechar=None,
+                doublequote=False,
+                lineterminator="\n",
+                quoting=csv.QUOTE_NONE,
+            )
+            return [dict(row) for row in reader]
+
+    def _load_jsonl_manifest(
+        self, manifest_path: Path, source: dict[str, Any]
+    ) -> list[dict[str, str]]:
+        samples: list[dict[str, str]] = []
+        with manifest_path.open() as f:
+            for line_no, line in enumerate(f, start=1):
+                line = line.strip()
+                if not line:
+                    continue
+
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError as ex:
+                    raise ValueError(
+                        f"Invalid JSONL manifest row at {manifest_path}:{line_no}."
+                    ) from ex
+
+                if not isinstance(row, dict):
+                    raise ValueError(
+                        f"JSONL manifest row must be an object at {manifest_path}:{line_no}."
+                    )
+
+                samples.append(
+                    _normalize_jsonl_sample(
+                        row,
+                        source=source,
+                        sample_rate=self.config.sample_rate,
+                        manifest_path=manifest_path,
+                        line_no=line_no,
+                    )
+                )
+
+        return samples
 
     def _candidate_split_names(self, source: dict[str, Any], split: str) -> list[str]:
         src_lang = source["src_lang"]
@@ -574,6 +636,8 @@ class STTrainDataset:
             defaults = [
                 self.config.default_train_split,
                 f"{self.config.default_train_split}_{suffix}",
+                "train",
+                f"train_{suffix}",
             ]
             candidates = (
                 [
@@ -588,6 +652,12 @@ class STTrainDataset:
             defaults = [
                 self.config.default_valid_split,
                 f"{self.config.default_valid_split}_{suffix}",
+                "dev",
+                f"dev_{suffix}",
+                "valid",
+                f"valid_{suffix}",
+                "validation",
+                f"validation_{suffix}",
             ]
             candidates = (
                 [
@@ -599,6 +669,127 @@ class STTrainDataset:
             )
 
         return [candidate for candidate in dict.fromkeys(candidates) if candidate]
+
+
+def _normalize_jsonl_sample(
+    row: dict[str, Any],
+    *,
+    source: dict[str, Any],
+    sample_rate: int,
+    manifest_path: Path,
+    line_no: int,
+) -> dict[str, str]:
+    sample_id = _jsonl_value(
+        row, "id", "utt_id", "utterance_id", "segment_id", "sid", "key"
+    )
+    if sample_id is None:
+        sample_id = f"{manifest_path.stem}:{line_no}"
+
+    audio = _jsonl_value(
+        row,
+        "audio",
+        "wav",
+        "wav_path",
+        "audio_path",
+        "path",
+        "source_audio",
+        "src_audio",
+    )
+    target_text = _jsonl_value(
+        row,
+        "tgt_text",
+        "target_text",
+        "translation",
+        "tgt",
+        "target",
+        "text_tgt",
+    )
+    if audio is None or target_text is None:
+        missing = []
+        if audio is None:
+            missing.append("audio")
+        if target_text is None:
+            missing.append("target text")
+        raise ValueError(
+            f"JSONL manifest row at {manifest_path}:{line_no} is missing "
+            f"{', '.join(missing)}."
+        )
+
+    n_frames = _jsonl_value(
+        row, "n_frames", "num_frames", "source_len", "frames", "input_length"
+    )
+    if n_frames is None:
+        duration = _jsonl_value(
+            row,
+            "duration",
+            "duration_sec",
+            "duration_secs",
+            "duration_seconds",
+            "src_duration",
+            "source_duration",
+        )
+        if duration is not None:
+            n_frames = str(int(round(float(duration) * sample_rate)))
+
+    if n_frames is None:
+        raise ValueError(
+            f"JSONL manifest row at {manifest_path}:{line_no} is missing n_frames "
+            "or duration; one of them is required for filtering and batching."
+        )
+
+    sample = {
+        STTrainDataset.KEY_ID: str(sample_id),
+        STTrainDataset.KEY_AUDIO: str(audio),
+        STTrainDataset.KEY_N_FRAMES: str(int(float(n_frames))),
+        STTrainDataset.KEY_TGT_TEXT: str(target_text),
+    }
+
+    optional_aliases = {
+        STTrainDataset.KEY_SRC_TEXT: (
+            "src_text",
+            "source_text",
+            "transcript",
+            "src",
+            "source",
+            "text_src",
+        ),
+        STTrainDataset.KEY_SPEAKER: ("speaker", "speaker_id", "spk", "spk_id"),
+        STTrainDataset.KEY_SRC_LANG: ("src_lang", "source_lang", "source_language"),
+        STTrainDataset.KEY_TGT_LANG: ("tgt_lang", "target_lang", "target_language"),
+        STTrainDataset.KEY_TGT_AUDIO: ("target_audio", "tgt_audio", "target_audio_path"),
+    }
+    for key, aliases in optional_aliases.items():
+        value = _jsonl_value(row, *aliases)
+        if value is not None:
+            sample[key] = str(value)
+
+    sample.setdefault(STTrainDataset.KEY_SRC_LANG, str(source.get("src_lang", "")))
+    sample.setdefault(STTrainDataset.KEY_TGT_LANG, str(source.get("tgt_lang", "")))
+
+    return sample
+
+
+def _jsonl_value(row: dict[str, Any], *keys: str) -> Any | None:
+    for key in keys:
+        if key not in row:
+            continue
+
+        value = row[key]
+        if isinstance(value, dict):
+            value = _first_present(value, "path", "pathname", "audio", "text", "value")
+        if value is not None and value != "":
+            return value
+
+    return None
+
+
+def _first_present(row: dict[str, Any], *keys: str) -> Any | None:
+    for key in keys:
+        value = row.get(key)
+        if value is not None and value != "":
+            return value
+
+    return None
 
 
 def _load_audio_file(path: Path) -> tuple[Tensor, int]:

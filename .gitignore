@@ -1,10 +1,12 @@
 
 # Python
 __pycache__/
+**/__pycache__/
 *.py[cod]
 *.pyo
 *.pyd
 *.egg-info/
+src/*.egg-info/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
@@ -25,6 +27,7 @@ env/
 build/
 dist/
 *.whl
+*.tar.gz
 
 # Training data and outputs
 data
@@ -32,6 +35,7 @@ data/
 checkpoints/
 outputs/
 exp_results/
+demo_metrics.jsonl
 runs/
 wandb/
 lightning_logs/
@@ -57,4 +61,3 @@ pretrained/
 # External project generated files
 MAGIC-TTS/*.egg-info/
 MAGIC-TTS/magictts.egg-info/
-CarelessWhisper-streaming/*.egg-info/

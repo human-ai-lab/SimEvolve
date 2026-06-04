@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MAIN_VENV="${MAIN_VENV:-${ROOT_PATH}/.venv}"
 COMET_VENV="${COMET_VENV:-${ROOT_PATH}/.comet-venv}"
 PYTHON_VERSION="${PYTHON_VERSION:-3.10}"

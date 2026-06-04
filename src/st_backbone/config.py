@@ -60,7 +60,7 @@ class STModelSection(ModelSection):
 
 @dataclass(kw_only=True)
 class STTrainDatasetSection(DatasetSection):
-    """Default dataset section for TSV-manifest ST training data."""
+    """Default dataset section for manifest-based ST training data."""
     family: str | None = ST_DATASET_FAMILY
     config_overrides: object | None = field(
         default_factory=lambda: STTrainDatasetConfig(
