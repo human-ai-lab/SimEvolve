@@ -23,6 +23,7 @@ dependencies = [
     "spacy[ja]>=3.8.0",
     "transformers>=4.57.0",
     "silero-vad>=6.0.0",
+    "pytest>=9.0.3",
 ]
 
 [build-system]
