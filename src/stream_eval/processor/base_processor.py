@@ -4,7 +4,7 @@ import logging
 import re
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, ClassVar
+from typing import ClassVar
 
 import torch
 import yaml
@@ -54,15 +54,7 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
         self.max_speech_context_seconds = float(
             getattr(config, "max_speech_context_seconds", 30.0)
         )
-        self.use_speech_encoder_kv_cache = bool(
-            getattr(
-                config,
-                "use_speech_encoder_kv_cache",
-                getattr(config, "use_encoder_kv_cache", False),
-            )
-        )
         self._stream_state: StreamingSTState | None = None
-        self._speech_encoder_cache_state: Any | None = None
         self._speech_context_seconds = 0.0
         self._speech_context_audio: torch.Tensor | None = None
         self._history: list[str] = []
@@ -122,7 +114,6 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
         return " ".join(token for token in tokens if token)
 
     def clear(self) -> None:
-        self._clear_speech_encoder_cache_state()
         self._stream_state = None
         self._speech_context_seconds = 0.0
         self._speech_context_audio = None
@@ -132,17 +123,13 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
         if self._model is None:
             raise RuntimeError("SwiftST model is not loaded.")
 
-        self._clear_speech_encoder_cache_state()
         self._stream_state = self._model.init_streaming_state(
             src_lang=self.source_language,
             tgt_lang=self.target_language,
         )
-        self._speech_encoder_cache_state = None
         self._speech_context_seconds = 0.0
         self._speech_context_audio = None
 
-    def _clear_speech_encoder_cache_state(self) -> None:
-        self._speech_encoder_cache_state = None
 
 
 SwiftSTBaseProcessor = BaseSwiftSTChunkProcessor

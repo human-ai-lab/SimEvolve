@@ -316,7 +316,6 @@ class SimulSenseChunkProcessor(BaseSwiftSTChunkProcessor):
 
         encoder_states = self._model.encode_speech(
             [self._speech_context_audio],
-            encoder_cache_state=self._speech_encoder_cache_state,
         )
         self._latest_encoder_states = encoder_states
         self._latest_encoder_audio_len = int(self._speech_context_audio.numel())
@@ -383,7 +382,6 @@ class SimulSenseChunkProcessor(BaseSwiftSTChunkProcessor):
 
         encoder_states = self._model.encode_speech(
             [self._speech_context_audio],
-            encoder_cache_state=self._speech_encoder_cache_state,
         )
         self._latest_encoder_states = encoder_states
         self._latest_encoder_audio_len = speech_context_len

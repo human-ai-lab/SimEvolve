@@ -72,7 +72,6 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
             src_lang=self.source_language,
             tgt_lang=self.target_language,
             decode_config=self._decode_config,
-            speech_encoder_cache_state=self._speech_encoder_cache_state,
         )
         self._speech_context_seconds += chunk_seconds
 
