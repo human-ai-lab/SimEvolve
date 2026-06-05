@@ -7,17 +7,21 @@ acquire_timeout: 30
 web_directory: demo/web
 
 metrics:
-  enabled: false
-  filename: demo_metrics.jsonl
+  enabled: true
+  filename: demo/demo_metrics.jsonl
 
 webui:
-  model_name: SwiftST SimulSense
+  model_name: Real-time S2ST
   ws_hostname: localhost
   ws_port: 8080
   secure: false
   tgt_supported_langs:
+    - de: "German"
     - zh: "Chinese"
     - ja: "Japanese"
     - en: "English"
   src_supported_langs:
     - en: "English"
+    - es: "Spanish"
+    - de: "German"
+    - fr: "French"

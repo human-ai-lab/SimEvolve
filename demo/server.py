@@ -265,9 +265,17 @@ async def websocket_handler(
                 LOGGER.info("Client %s disconnected.", client_id)
             finally:
                 message_processor.clear()
-    except TimeoutError:
-        LOGGER.error("Timeout waiting for a processor for client %s.", client_id)
-        await websocket.close()
+    except asyncio.TimeoutError:
+        LOGGER.warning(
+            "No processor available for client %s within %.1f seconds.",
+            client_id,
+            processor_pool.acquire_timeout,
+        )
+        try:
+            await websocket.send(json.dumps({"server_busy": True}))
+            await websocket.close(code=1013, reason="Server busy")
+        except websockets.exceptions.ConnectionClosed:
+            pass
 
 
 async def handle_text_message(

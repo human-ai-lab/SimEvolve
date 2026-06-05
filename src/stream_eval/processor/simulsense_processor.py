@@ -32,6 +32,7 @@ from st_backbone.model import (
     _cache_position,
     _decode_generation_kwargs,
     _expand_past_key_values_for_beams,
+    _past_key_values_len,
 )
 
 logger = logging.getLogger(__name__)
@@ -204,6 +205,7 @@ class SimulSenseChunkProcessor(BaseSwiftSTChunkProcessor):
         )
         self._num_sense_units = 0
         self._unprocessed_num_samples = 0
+        self._has_pending_empty_turn = False
         self._latest_encoder_states: torch.Tensor | None = None
         self._latest_encoder_audio_len = 0
 
@@ -244,11 +246,11 @@ class SimulSenseChunkProcessor(BaseSwiftSTChunkProcessor):
             )
         ):
             logger.debug(
-                "Resetting SwiftST SimulSense dialogue state after %.3f seconds "
+                "Resetting SwiftST SimulSense speech buffer after %.3f seconds "
                 "of speech context.",
                 self._speech_context_seconds,
             )
-            self._reset_simulsense_context()
+            self._reset_simulsense_speech_context()
 
         if self._stream_state is None:
             self._reset_streaming_state()
@@ -269,7 +271,12 @@ class SimulSenseChunkProcessor(BaseSwiftSTChunkProcessor):
         context_full = self._context_retention_policy.is_full(
             current_seconds=self._speech_context_seconds,
         )
-        if should_write or wait_too_long or context_full:
+        if (
+            should_write
+            or wait_too_long
+            or context_full
+            or self._has_pending_empty_turn
+        ):
             return self._generate_dialogue_turn()
 
         return _empty_output()
@@ -284,16 +291,17 @@ class SimulSenseChunkProcessor(BaseSwiftSTChunkProcessor):
         super().clear()
         self._num_sense_units = 0
         self._unprocessed_num_samples = 0
-        self._clear_cached_encoder_states()
+        self._has_pending_empty_turn = False
+        self._clear_encoder_buffer()
 
-    def _reset_simulsense_context(self) -> None:
-        self._reset_streaming_state()
-        self._history.clear()
+    def _reset_simulsense_speech_context(self) -> None:
+        self._reset_speech_buffer()
         self._num_sense_units = 0
         self._unprocessed_num_samples = 0
-        self._clear_cached_encoder_states()
+        self._has_pending_empty_turn = False
+        self._clear_encoder_buffer()
 
-    def _clear_cached_encoder_states(self) -> None:
+    def _clear_encoder_buffer(self) -> None:
         self._latest_encoder_states = None
         self._latest_encoder_audio_len = 0
 
@@ -318,7 +326,9 @@ class SimulSenseChunkProcessor(BaseSwiftSTChunkProcessor):
             [self._speech_context_audio],
         )
         self._latest_encoder_states = encoder_states
-        self._latest_encoder_audio_len = int(self._speech_context_audio.numel())
+        self._latest_encoder_audio_len = int(
+            self._speech_context_audio.numel()
+        )
         output = self._weight_predictor(
             encoder_states.to(dtype=self._weight_predictor.linear_proj.dtype),
             [self._source_language_id()],
@@ -347,20 +357,26 @@ class SimulSenseChunkProcessor(BaseSwiftSTChunkProcessor):
             encoder_states,
             current_num_samples,
         )
-        tokens, self._stream_state = self._generate_dialogue_turn_from_encoder_states(
+        turn_start_len = self._current_kv_cache_len()
+        candidate_state = self._copy_streaming_state()
+        tokens, candidate_state = self._generate_dialogue_turn_from_encoder_states(
             speech_context_states,
-            self._stream_state,
+            candidate_state,
         )
-        self._unprocessed_num_samples = 0
-        self._clear_cached_encoder_states()
 
         text = _normalize_incremental_text(
             self._model.decode(tokens)[0],
             self.target_language,
         )
         if not text:
+            self._has_pending_empty_turn = True
             return _empty_output()
 
+        self._stream_state = candidate_state
+        self._record_dialogue_turn_cache(turn_start_len)
+        self._unprocessed_num_samples = 0
+        self._has_pending_empty_turn = False
+        self._clear_encoder_buffer()
         self._history.append(text)
         return IncrementalOutput(
             new_tokens=[text],
@@ -414,6 +430,9 @@ class SimulSenseChunkProcessor(BaseSwiftSTChunkProcessor):
             state = self._model.init_streaming_state(
                 src_lang=self.source_language,
                 tgt_lang=self.target_language,
+            )
+            self._dialogue_kv_window.reset_system_prompt(
+                _past_key_values_len(state.past_key_values)
             )
 
         speech_embeds = self._model.forward_adaptor(encoder_states)

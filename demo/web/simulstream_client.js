@@ -68,6 +68,17 @@ export class SimulStreamClient {
   }
 
   async stop() {
+    this.disconnectAudio();
+    if (this.socket && this.socket.readyState === WebSocket.OPEN) {
+      this.socket.send(JSON.stringify({ end_of_stream: true }));
+    }
+    if (this.audioContext) {
+      await this.audioContext.close();
+      this.audioContext = null;
+    }
+  }
+
+  disconnectAudio() {
     if (this.processorNode) {
       this.processorNode.disconnect();
       this.processorNode = null;
@@ -80,11 +91,19 @@ export class SimulStreamClient {
       this.stream.getTracks().forEach((track) => track.stop());
       this.stream = null;
     }
+  }
+
+  shutdown() {
+    this.disconnectAudio();
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
       this.socket.send(JSON.stringify({ end_of_stream: true }));
+      this.socket.close(1001, "Page closed");
+    } else if (this.socket) {
+      this.socket.close();
     }
+    this.socket = null;
     if (this.audioContext) {
-      await this.audioContext.close();
+      this.audioContext.close().catch(() => {});
       this.audioContext = null;
     }
   }
