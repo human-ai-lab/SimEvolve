@@ -25,12 +25,12 @@ git clone --recurse-submodules <swiftst-repo-url>
 cd SwiftST
 ```
 
-If the repository was cloned without submodules:
-
-```bash
-git submodule sync --recursive
-git submodule update --init --recursive
-```
+> If the repository was cloned without submodules, initialize them afterwards:
+>
+> ```bash
+> git submodule sync --recursive
+> git submodule update --init --recursive
+> ```
 
 Set up the full local environment:
 
