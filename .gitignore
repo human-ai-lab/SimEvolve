@@ -16,6 +16,7 @@ htmlcov/
 # Virtual environments and local tooling
 .venv/
 .comet-venv/
+.cosyvoice-venv/
 .uv-cache/
 venv/
 env/

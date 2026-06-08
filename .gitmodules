@@ -4,3 +4,6 @@
 [submodule "awesome-align"]
 	path = awesome-align
 	url = https://github.com/neulab/awesome-align.git
+[submodule "CosyVoice"]
+	path = CosyVoice
+	url = https://github.com/FunAudioLLM/CosyVoice.git
