@@ -23,6 +23,7 @@ dependencies = [
     "spacy[ja]>=3.8.0",
     "transformers>=4.57.0",
     "silero-vad>=6.0.0",
+    "pytest>=9.0.3",
 ]
 
 [build-system]
@@ -38,5 +39,5 @@ rl_post = ["*.yaml"]
 stream_eval = ["config/*.yaml"]
 
 [tool.uv.sources]
-magictts = { path = "MAGIC-TTS", editable = true }
-awesome-align = { path = "awesome-align", editable = true }
+magictts = { path = "third_party/MAGIC-TTS", editable = true }
+awesome-align = { path = "third_party/awesome-align", editable = true }

@@ -65,8 +65,6 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
             else torch.cat([self._speech_context_audio, audio], dim=0)
         )
         self._speech_context_seconds += chunk_seconds
-        self._ensure_speech_encoder_cache_state()
-
         tokens = self._generate_continuation(self._speech_context_audio)
         text = _normalize_incremental_text(
             self._model.decode(tokens)[0],
@@ -90,7 +88,6 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
         self._history_text.clear()
 
     def _reset_prompt_context(self) -> None:
-        self._clear_speech_encoder_cache_state()
         self._stream_state = None
         self._speech_context_seconds = 0.0
         self._speech_context_audio = None
@@ -108,7 +105,6 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
         speech_embeds = self._model.forward_adaptor(
             self._model.encode_speech(
                 [speech_audio],
-                encoder_cache_state=self._speech_encoder_cache_state,
             )
         )
         prompts = self._model._render_prompts(
@@ -167,5 +163,3 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
 
         return " ".join(token for token in self._history_text if token) + " "
 
-    def _ensure_speech_encoder_cache_state(self) -> None:
-        self._speech_encoder_cache_state = None

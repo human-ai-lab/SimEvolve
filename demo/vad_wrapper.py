@@ -45,6 +45,11 @@ class SimulSenseVADProcessor(SpeechProcessor):
 
         base_cls = self.speech_processor_class(self.config)
         self.speech_processor = base_cls(self.config)
+        self.source_language = str(getattr(self.config, "source_language", ""))
+        self.target_language = str(getattr(self.config, "target_language", ""))
+        self.default_threshold = float(getattr(self.config, "threshold", 1.0))
+        self.language_pair_thresholds = self._load_language_pair_thresholds()
+        self._apply_language_pair_threshold()
         self.vad_iterator = VADIterator(
             self.vad_model,
             threshold=float(getattr(self.config, "vad_threshold", 0.5)),
@@ -57,12 +62,22 @@ class SimulSenseVADProcessor(SpeechProcessor):
         self.window_size_samples = int(
             getattr(self.config, "vad_window_size_samples", 512)
         )
+        vad_clear_silence_seconds = float(
+            getattr(self.config, "vad_clear_silence_seconds", 10.0)
+        )
+        self.vad_clear_silence_samples = (
+            int(round(vad_clear_silence_seconds * SAMPLE_RATE))
+            if vad_clear_silence_seconds > 0.0
+            else 0
+        )
         self.speech_chunk_samples = int(round(self.speech_chunk_size * SAMPLE_RATE))
         self.residual_audio: np.ndarray | None = None
         self.previous_audio_chunk: np.ndarray | None = None
         self.speech_buffer: np.ndarray | None = None
         self.audio_cursor_position = 0
         self.in_speech = False
+        self._silent_samples_since_speech = 0
+        self._silence_auto_cleared = False
 
     def clear(self) -> None:
         super().clear()
@@ -100,6 +115,8 @@ class SimulSenseVADProcessor(SpeechProcessor):
             elif self.in_speech:
                 self._append_to_speech_buffer(chunk)
                 outputs.extend(self._emit_ready_speech_chunks())
+            else:
+                self._handle_vad_silence(len(chunk))
 
             self.audio_cursor_position += self.window_size_samples
             self.previous_audio_chunk = chunk
@@ -117,13 +134,38 @@ class SimulSenseVADProcessor(SpeechProcessor):
         return self._merge_outputs(outputs)
 
     def set_source_language(self, language: str) -> None:
+        self.source_language = language
         self.speech_processor.set_source_language(language)
+        self._apply_language_pair_threshold()
 
     def set_target_language(self, language: str) -> None:
+        self.target_language = language
         self.speech_processor.set_target_language(language)
+        self._apply_language_pair_threshold()
 
     def tokens_to_string(self, tokens: list[str]) -> str:
         return self.speech_processor.tokens_to_string(tokens)
+
+    def _load_language_pair_thresholds(self) -> dict[tuple[str, str], float]:
+        thresholds = getattr(self.config, "language_pair_thresholds", [])
+        pair_thresholds: dict[tuple[str, str], float] = {}
+
+        for item in thresholds:
+            source = str(getattr(item, "source", "")).strip()
+            target = str(getattr(item, "target", "")).strip()
+            if not source or not target:
+                continue
+            pair_thresholds[(source, target)] = float(getattr(item, "threshold"))
+
+        return pair_thresholds
+
+    def _apply_language_pair_threshold(self) -> None:
+        threshold = self.language_pair_thresholds.get(
+            (self.source_language, self.target_language),
+            self.default_threshold,
+        )
+        if hasattr(self.speech_processor, "threshold"):
+            self.speech_processor.threshold = threshold
 
     def _handle_vad_event(
         self,
@@ -142,6 +184,7 @@ class SimulSenseVADProcessor(SpeechProcessor):
         return outputs
 
     def _start_speech(self, chunk: np.ndarray, absolute_start: int) -> None:
+        self._reset_vad_silence_counter()
         self.in_speech = True
         previous = self.previous_audio_chunk
         if previous is None:
@@ -164,17 +207,18 @@ class SimulSenseVADProcessor(SpeechProcessor):
                 self.speech_buffer = self.speech_buffer[:chunk_end_position]
 
         outputs = self._flush_current_speech_segment()
-        if self._ends_with_sentence_punctuation(outputs):
-            outputs.append(self._segment_end_output())
+        outputs.append(self._segment_end_output())
         self.in_speech = False
         self.speech_buffer = None
+        self._reset_vad_silence_counter()
         return outputs
 
     def _emit_ready_speech_chunks(self) -> list[IncrementalOutput]:
         outputs: list[IncrementalOutput] = []
         while self.speech_buffer is not None and len(self.speech_buffer) >= self.speech_chunk_samples:
             speech_chunk = self.speech_buffer[: self.speech_chunk_samples]
-            self.speech_buffer = self.speech_buffer[self.speech_chunk_samples :]
+            remaining = self.speech_buffer[self.speech_chunk_samples :]
+            self.speech_buffer = remaining if len(remaining) > 0 else None
             outputs.append(self._mark_processor_called(
                 self.speech_processor.process_chunk(speech_chunk)
             ))
@@ -189,11 +233,6 @@ class SimulSenseVADProcessor(SpeechProcessor):
             self.speech_buffer = None
         outputs.append(self.speech_processor.end_of_stream())
         return outputs
-
-    @staticmethod
-    def _ends_with_sentence_punctuation(outputs: list[IncrementalOutput]) -> bool:
-        text = "".join(output.new_string for output in outputs).rstrip()
-        return text.endswith((".", "!", "?", "。", "！", "？"))
 
     @staticmethod
     def _vad_speech_start_output() -> IncrementalOutput:
@@ -218,6 +257,21 @@ class SimulSenseVADProcessor(SpeechProcessor):
         else:
             self.speech_buffer = np.concatenate((self.speech_buffer, audio_chunk))
 
+    def _handle_vad_silence(self, num_samples: int) -> None:
+        if self.vad_clear_silence_samples <= 0 or self._silence_auto_cleared:
+            return
+
+        self._silent_samples_since_speech += num_samples
+        if self._silent_samples_since_speech >= self.vad_clear_silence_samples:
+            self.speech_processor.clear()
+            self._clear_vad_segment_state()
+            self.vad_iterator.reset_states()
+            self._silence_auto_cleared = True
+
+    def _reset_vad_silence_counter(self) -> None:
+        self._silent_samples_since_speech = 0
+        self._silence_auto_cleared = False
+
     def _clear_vad_segment_state(self, reset_previous_audio: bool = True) -> None:
         self.residual_audio = None
         if reset_previous_audio:
@@ -225,6 +279,8 @@ class SimulSenseVADProcessor(SpeechProcessor):
         self.speech_buffer = None
         self.audio_cursor_position = 0
         self.in_speech = False
+        self._silent_samples_since_speech = 0
+        self._silence_auto_cleared = False
 
     def _merge_outputs(self, outputs: list[IncrementalOutput]) -> IncrementalOutput:
         merged = merge_incremental_outputs(outputs, self.tokens_to_string)

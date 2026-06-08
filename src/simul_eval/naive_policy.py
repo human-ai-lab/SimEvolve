@@ -4,7 +4,7 @@ import logging
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, ClassVar
+from typing import ClassVar
 
 import numpy as np
 import torch
@@ -44,8 +44,6 @@ class SwiftSTNaivePolicy(SpeechToTextAgent):
     def __init__(self, args: Namespace) -> None:
         self.source_language = args.source_language
         self.target_language = args.target_language
-        self.use_speech_encoder_kv_cache = args.use_speech_encoder_kv_cache
-        self._speech_encoder_cache_state: Any | None = None
         self._speech_context_audio: torch.Tensor | None = None
         self._processed_source_samples = 0
         self._history_text: list[str] = []
@@ -61,7 +59,6 @@ class SwiftSTNaivePolicy(SpeechToTextAgent):
         parser.add_argument("--source-language", "--source-lang", default="en")
         parser.add_argument("--target-language", "--target-lang", default="zh")
         parser.add_argument("--prompt-path", default=None)
-        parser.add_argument("--use-speech-encoder-kv-cache", action="store_true")
         parser.add_argument("--beam-size", type=int, default=4)
         parser.add_argument("--max-new-tokens", type=int, default=128)
 
@@ -122,7 +119,6 @@ class SwiftSTNaivePolicy(SpeechToTextAgent):
 
     def reset(self) -> None:
         super().reset()
-        self._clear_speech_encoder_cache_state()
         self._speech_context_audio = None
         self._processed_source_samples = 0
         self._history_text.clear()
@@ -189,8 +185,6 @@ class SwiftSTNaivePolicy(SpeechToTextAgent):
             if self._speech_context_audio is None
             else torch.cat([self._speech_context_audio, audio], dim=0)
         )
-        self._ensure_speech_encoder_cache_state()
-
     @torch.no_grad()
     def _generate_continuation(self, speech_audio: torch.Tensor) -> torch.Tensor:
         if self._model is None:
@@ -199,7 +193,6 @@ class SwiftSTNaivePolicy(SpeechToTextAgent):
         speech_embeds = self._model.forward_adaptor(
             self._model.encode_speech(
                 [speech_audio],
-                encoder_cache_state=self._speech_encoder_cache_state,
             )
         )
         prompts = self._model._render_prompts(
@@ -247,8 +240,3 @@ class SwiftSTNaivePolicy(SpeechToTextAgent):
 
         return " ".join(token for token in self._history_text if token) + " "
 
-    def _ensure_speech_encoder_cache_state(self) -> None:
-        self._speech_encoder_cache_state = None
-
-    def _clear_speech_encoder_cache_state(self) -> None:
-        self._speech_encoder_cache_state = None

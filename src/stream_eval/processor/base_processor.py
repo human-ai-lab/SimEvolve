@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import copy
 import logging
 import re
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, ClassVar
+from typing import ClassVar
 
 import torch
 import yaml
@@ -20,6 +21,7 @@ from st_backbone.model import (
     STModelConfig,
     StreamingSTState,
     create_st_model,
+    _past_key_values_len,
 )
 
 logger = logging.getLogger(__name__)
@@ -54,15 +56,7 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
         self.max_speech_context_seconds = float(
             getattr(config, "max_speech_context_seconds", 30.0)
         )
-        self.use_speech_encoder_kv_cache = bool(
-            getattr(
-                config,
-                "use_speech_encoder_kv_cache",
-                getattr(config, "use_encoder_kv_cache", False),
-            )
-        )
         self._stream_state: StreamingSTState | None = None
-        self._speech_encoder_cache_state: Any | None = None
         self._speech_context_seconds = 0.0
         self._speech_context_audio: torch.Tensor | None = None
         self._history: list[str] = []
@@ -122,27 +116,38 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
         return " ".join(token for token in tokens if token)
 
     def clear(self) -> None:
-        self._clear_speech_encoder_cache_state()
         self._stream_state = None
+        self._reset_speech_buffer()
+        self._history.clear()
+
+    def _reset_speech_buffer(self) -> None:
         self._speech_context_seconds = 0.0
         self._speech_context_audio = None
-        self._history.clear()
 
     def _reset_streaming_state(self) -> None:
         if self._model is None:
             raise RuntimeError("SwiftST model is not loaded.")
 
-        self._clear_speech_encoder_cache_state()
         self._stream_state = self._model.init_streaming_state(
             src_lang=self.source_language,
             tgt_lang=self.target_language,
         )
-        self._speech_encoder_cache_state = None
-        self._speech_context_seconds = 0.0
-        self._speech_context_audio = None
+        self._reset_speech_buffer()
 
-    def _clear_speech_encoder_cache_state(self) -> None:
-        self._speech_encoder_cache_state = None
+    def _record_dialogue_turn_cache(self, start_len: int) -> None:
+        return
+
+    def _current_kv_cache_len(self) -> int:
+        if self._stream_state is None:
+            return 0
+        return _past_key_values_len(self._stream_state.past_key_values)
+
+    def _copy_streaming_state(self) -> StreamingSTState:
+        if self._stream_state is None:
+            raise RuntimeError("SwiftST streaming state is not initialized.")
+        return StreamingSTState(
+            past_key_values=copy.deepcopy(self._stream_state.past_key_values)
+        )
 
 
 SwiftSTBaseProcessor = BaseSwiftSTChunkProcessor

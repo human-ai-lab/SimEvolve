@@ -21,8 +21,18 @@ export class SimulStreamClient {
     this.onservermessage = null;
   }
 
-  async start(tgtLang, srcLang) {
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  async start(tgtLang, srcLang, enableTts = false, ttsSpeaker = "default") {
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    });
+    const [audioTrack] = this.stream.getAudioTracks();
+    if (audioTrack) {
+      console.info("Microphone settings:", audioTrack.getSettings());
+    }
     this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
     this.streamSource = this.audioContext.createMediaStreamSource(this.stream);
     this.socket = new WebSocket(this.url);
@@ -42,6 +52,8 @@ export class SimulStreamClient {
         target_lang: tgtLang,
         source_lang: srcLang,
         sample_rate: this.audioContext.sampleRate,
+        enable_tts: Boolean(enableTts),
+        tts_speaker: ttsSpeaker || "default",
       }));
     };
 
@@ -68,6 +80,17 @@ export class SimulStreamClient {
   }
 
   async stop() {
+    this.disconnectAudio();
+    if (this.socket && this.socket.readyState === WebSocket.OPEN) {
+      this.socket.send(JSON.stringify({ end_of_stream: true }));
+    }
+    if (this.audioContext) {
+      await this.audioContext.close();
+      this.audioContext = null;
+    }
+  }
+
+  disconnectAudio() {
     if (this.processorNode) {
       this.processorNode.disconnect();
       this.processorNode = null;
@@ -80,11 +103,19 @@ export class SimulStreamClient {
       this.stream.getTracks().forEach((track) => track.stop());
       this.stream = null;
     }
+  }
+
+  shutdown() {
+    this.disconnectAudio();
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
       this.socket.send(JSON.stringify({ end_of_stream: true }));
+      this.socket.close(1001, "Page closed");
+    } else if (this.socket) {
+      this.socket.close();
     }
+    this.socket = null;
     if (this.audioContext) {
-      await this.audioContext.close();
+      this.audioContext.close().catch(() => {});
       this.audioContext = null;
     }
   }

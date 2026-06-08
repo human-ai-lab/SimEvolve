@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from types import SimpleNamespace
 
 import numpy as np
 import torch
@@ -34,6 +35,14 @@ __all__ = [
 class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
     """Chunk-by-chunk SwiftST decoding with dialogue-style KV cache."""
 
+    def __init__(self, config: SimpleNamespace) -> None:
+        super().__init__(config)
+        self._uncommitted_num_samples = 0
+
+    def _reset_speech_buffer(self) -> None:
+        super()._reset_speech_buffer()
+        self._uncommitted_num_samples = 0
+
     def process_chunk(self, waveform: np.float32) -> IncrementalOutput:
         if self._model is None or self._device is None:
             raise RuntimeError("SwiftST model is not loaded.")
@@ -51,11 +60,11 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
             > self.max_speech_context_seconds
         ):
             logger.debug(
-                "Resetting SwiftST streaming cache after %.3f seconds of "
+                "Resetting SwiftST speech buffer after %.3f seconds of "
                 "speech context.",
                 self._speech_context_seconds,
             )
-            self._reset_streaming_state()
+            self._reset_speech_buffer()
 
         if self._stream_state is None:
             self._reset_streaming_state()
@@ -65,14 +74,17 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
             if self._speech_context_audio is None
             else torch.cat([self._speech_context_audio, audio], dim=0)
         )
-        tokens, self._stream_state = self._model.generate_streaming_turn(
+        self._uncommitted_num_samples += int(audio.numel())
+        current_num_samples = max(1, self._uncommitted_num_samples)
+        turn_start_len = self._current_kv_cache_len()
+        candidate_state = self._copy_streaming_state()
+        tokens, candidate_state = self._model.generate_streaming_turn(
             self._speech_context_audio,
-            self._stream_state,
-            current_num_samples=int(audio.numel()),
+            candidate_state,
+            current_num_samples=current_num_samples,
             src_lang=self.source_language,
             tgt_lang=self.target_language,
             decode_config=self._decode_config,
-            speech_encoder_cache_state=self._speech_encoder_cache_state,
         )
         self._speech_context_seconds += chunk_seconds
 
@@ -83,6 +95,9 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
         if not text:
             return _empty_output()
 
+        self._stream_state = candidate_state
+        self._record_dialogue_turn_cache(turn_start_len)
+        self._uncommitted_num_samples = 0
         self._history.append(text)
 
         return IncrementalOutput(
