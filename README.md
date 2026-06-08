@@ -1,126 +1,130 @@
 # SwiftST
 
-SwiftST is research code for streaming speech translation. It includes supervised fine-tuning, multilingual training, RL post-training, simultaneous/streaming evaluation utilities, analysis scripts, and a browser demo for SimulSense-style streaming translation.
+SwiftST is a research codebase for streaming speech translation. It contains the SwiftST speech-to-text backbone, supervised and multilingual training recipes, RL post-training, streaming evaluation processors, analysis utilities, and a browser demo with optional TTS playback.
 
-This repository is intended to be used from a source checkout with `uv`. Datasets, model checkpoints, experiment logs, and local virtual environments are not shipped with the repository.
+The repository is designed to be used from a source checkout with `uv`. Datasets, model checkpoints, generated samples, metrics, experiment outputs, and local virtual environments are intentionally kept outside Git.
 
-## Repository Layout
+## What Is Included
 
-- `src/st_backbone`: speech-to-text model, dataset loader, and SFT recipe.
-- `src/rl_post`: offline and streaming GRPO-style post-training.
-- `src/stream_eval`: streaming processors and evaluation entrypoints.
-- `src/simul_eval`: SimulEval policies and scoring helpers.
+- `src/st_backbone`: SwiftST model code, dataset loading, prompts, and SFT training entrypoints.
+- `src/rl_post`: offline and streaming GRPO-style post-training scripts and configs.
+- `src/stream_eval`: streaming processors, SimulSense integration, and streaming evaluation scripts.
+- `src/simul_eval`: SimulEval-style policies and scoring helpers.
 - `src/analysis`: monotonicity, NLI, and plotting utilities.
-- `demo`: WebSocket server and browser UI for local streaming demos.
-- `third_party/MAGIC-TTS`, `third_party/CosyVoice`, `third_party/awesome-align`: Git submodules used by training, demo, and analysis workflows.
+- `src/tts`: SwiftST-owned TTS backends and compatibility wrappers.
+- `demo`: local WebSocket server and browser UI for interactive streaming translation.
+- `scripts`: environment setup and model download helpers.
+- `third_party`: Git submodules for `MAGIC-TTS`, `CosyVoice`, and `awesome-align`.
 
-## Installation
+## Quick Start
 
-Clone the repository with submodules:
+Clone with submodules:
 
 ```bash
 git clone --recurse-submodules <swiftst-repo-url>
 cd SwiftST
 ```
 
-If you cloned without submodules, initialize them afterwards:
+If the repository was cloned without submodules:
 
 ```bash
 git submodule sync --recursive
 git submodule update --init --recursive
 ```
 
-To set up the full local environment in one step:
+Set up the full local environment:
 
 ```bash
 bash scripts/setup_env.sh
 ```
 
-This initializes submodules, runs `uv sync`, prepares the COMET and CosyVoice virtual environments, and downloads the CosyVoice 3 model. Use `SKIP_COMET=1`, `SKIP_COSYVOICE=1`, or `SKIP_COSYVOICE_MODEL=1` to skip optional setup stages.
+The setup script initializes submodules, runs `uv sync`, creates the COMET helper environment, creates the isolated CosyVoice environment, and downloads the CosyVoice 3 model into `checkpoints/cosyvoice3`.
 
-CosyVoice 3 TTS setup for the browser demo:
+Useful setup overrides:
 
 ```bash
-git submodule update --init --recursive third_party/CosyVoice
-uv run python scripts/download_cosyvoice3.py
+SKIP_COMET=1 bash scripts/setup_env.sh
+SKIP_COSYVOICE=1 bash scripts/setup_env.sh
+SKIP_COSYVOICE_MODEL=1 bash scripts/setup_env.sh
+PYTHON_VERSION=3.10 bash scripts/setup_env.sh
 ```
 
-The downloader stores the model under `checkpoints/cosyvoice3`, which is ignored by Git.
-
-Create the main environment:
+For a lighter setup, install only the main environment:
 
 ```bash
 uv sync
 ```
 
-For local development commands, run scripts through `uv run` from the repository root. The default setup expects Python 3.10 or newer.
+## Local Files
 
-## Data and Checkpoints
-
-SwiftST expects users to provide data and checkpoints locally. These paths are ignored by Git and should not be committed:
+These paths are local-only and ignored by Git:
 
 - `data/`
 - `checkpoints/`
 - `exp_results/`
-- `wandb/`
-- local virtual environments such as `.venv/` and `.comet-venv/`
+- `outputs/`
+- `runs/`, `wandb/`, `lightning_logs/`, `tensorboard/`
+- `.venv/`, `.comet-venv/`, `.cosyvoice-venv/`
+- `tests/*_samples/`
 
-Training manifests are resolved under:
+Do not commit datasets, model weights, generated audio, benchmark plots, or local environment directories.
+
+## Data Layout
+
+Training data is normally resolved under:
 
 ```text
 data/<dataset>/<src_lang>-<tgt_lang>/
 ```
 
-Each split can be TSV or JSONL. For TSV manifests, the loader expects split files such as `train_st.tsv` and `dev_st.tsv`; suffixed CoVoST-style names such as `train_st_ja_en.tsv` are also supported. If audio paths in the manifest are relative, they are resolved under the configured `audio_root`.
+Each split can be TSV or JSONL. For TSV manifests, common split names include `train_st.tsv` and `dev_st.tsv`; suffixed CoVoST-style names such as `train_st_ja_en.tsv` are also supported. Relative audio paths are resolved under the configured `audio_root`.
 
-The default training config in `src/st_backbone/config.yaml` uses placeholder paths:
-
-```yaml
-dataset:
-  config_overrides:
-    manifest_root: /path/to/data/en-de
-    audio_root: /path/to/data/en-de
-```
-
-Override these through the provided scripts or by editing a local copy of the config for your run.
+The default config uses placeholder paths in `src/st_backbone/config.yaml`. Override them through scripts, environment variables, or a local config copy.
 
 ## Supervised Training
+
+Run commands from the repository root. The current training shell scripts expect `ROOT_PATH` to point at the repository root, so set it explicitly when invoking them.
 
 Single-pair SFT:
 
 ```bash
-uv run zsh train_sft.sh en de covost 0 train_st dev_st st_en_de
+ROOT_PATH=$(pwd) uv run zsh src/st_backbone/train_monolingual.sh \
+  en de covost 0 train_st dev_st st_en_de
 ```
 
-The arguments are:
+Arguments:
 
 ```text
 <src_lang> <tgt_lang> <dataset> <devices|cpu> <train_split> <valid_split> <wandb_name> [master_port]
 ```
 
-By default, data is read from `data/<dataset>/<src_lang>-<tgt_lang>` and checkpoints are written under `checkpoints/<dataset>/<wandb_name>`.
+Useful overrides:
+
+```bash
+DATA_ROOT=/path/to/data/covost/en-de \
+OUTPUT_DIR=checkpoints/covost/st_en_de \
+VALIDATE_CHECKPOINT_EVERY_N_STEPS=2000 \
+ROOT_PATH=$(pwd) uv run zsh src/st_backbone/train_monolingual.sh \
+  en de covost 0 train_st dev_st st_en_de
+```
 
 Multilingual SFT:
 
 ```bash
-uv run zsh train_multilingual.sh 0,1 st_multi train_st dev_st \
+ROOT_PATH=$(pwd) uv run zsh src/st_backbone/train_multilingual.sh \
+  0,1 st_multi train_st dev_st \
   covost:en-zh \
   must-c:en-fr \
   must-c:en-nl
 ```
 
-Each multilingual source has this format:
+Source format:
 
 ```text
 <dataset>:<src_lang>-<tgt_lang>[:manifest_root[:audio_root[:train_split[:valid_split]]]]
 ```
 
-If the first-priority split is missing, the loader falls back to `train_st` and `dev_st`, including suffixed CoVoST-style names. Sampling is controlled by `SAMPLING_ALPHA`; `0.5` upsamples lower-resource language pairs and is the default multilingual setting.
-
-```bash
-SAMPLING_ALPHA=0.5 \
-  uv run zsh train_multilingual.sh 0,1 st_multi train_st dev_st covost:en-zh must-c:en-fr
-```
+Sampling is controlled by `SAMPLING_ALPHA`; `0.5` is the default multilingual setting and upsamples lower-resource language pairs.
 
 ## RL Post-Training
 
@@ -140,9 +144,9 @@ uv run zsh src/rl_post/train_offline_grpo.sh \
   covost:en-zh
 ```
 
-Use `none` for the XCOMET device to disable XCOMET reward scoring. When XCOMET is enabled, the model is a gated Hugging Face dependency and requires authentication.
+Use `none` for the XCOMET device to disable XCOMET reward scoring. If XCOMET is enabled, authenticate with Hugging Face and accept the gated model terms first.
 
-## Evaluation and Analysis
+## Evaluation
 
 SimulEval-style evaluation:
 
@@ -151,64 +155,94 @@ uv run zsh src/simul_eval/eval_naive.sh \
   en zh 0 simul_eval_acl checkpoints/covost/st_backbone/checkpoints/step_6000
 ```
 
-Streaming evaluation:
+Streaming SimulSense evaluation:
 
 ```bash
-uv run zsh src/stream_eval/eval_simulsense.sh \
+THRESHOLDS="1.0" uv run zsh src/stream_eval/eval_simulsense.sh \
   en zh 0 stream_eval_acl checkpoints/multilingual/rl_stream/best simulsense_2
 ```
 
-Analysis scripts live in `src/analysis`. See `src/analysis/README.md` for monotonicity and NLI scoring examples. The monotonicity pipeline uses an installed `awesome-align` command when available, otherwise it falls back to the `awesome-align` submodule. Initialize submodules before enabling `USE_MONOTONICITY_REWARD=1`.
+Evaluation data is expected under:
 
-## Demo
+```text
+data/evaluation_data/<src_lang>-<tgt_lang>/<eval_data_name>/
+```
 
-The demo starts a local HTTP page and WebSocket server:
+The SimulSense evaluator expects files such as `src.txt`, `src_segments.txt`, `tgt_segments.txt`, and `acl6060.yaml` in that directory. The default SimulSense checkpoint path is `checkpoints/simulsense`.
+
+## Analysis
+
+Analysis scripts live in `src/analysis`; see `src/analysis/README.md` for task-specific examples.
+
+The monotonicity pipeline first tries an installed `awesome-align` command. If it is not on `PATH`, SwiftST falls back to the submodule at `third_party/awesome-align`. You can override that location with `SWIFTST_AWESOME_ALIGN_DIR` or pass `--awesome-align-command` directly.
+
+## Browser Demo
+
+Start the local WebSocket server and browser UI:
 
 ```bash
 uv run zsh demo/run_demo.sh 0
 ```
 
-The second startup argument can override `tts.enabled` without editing `demo/config/server.yaml`:
+Common variants:
 
 ```bash
+uv run zsh demo/run_demo.sh cpu false
 uv run zsh demo/run_demo.sh 0 true
-uv run zsh demo/run_demo.sh 0 false
+uv run zsh demo/run_demo.sh 0 false beam
+DEVICE=0 TTS_ENABLED=true uv run zsh demo/run_demo.sh
 ```
 
-To enable CosyVoice 3 speech generation in the demo, configure `tts.prompt_wav` and `tts.prompt_text`, then either set `tts.enabled: true` in `demo/config/server.yaml` or pass `true` as the second startup argument. CosyVoice runs in an isolated `.cosyvoice-venv` subprocess so its pinned runtime dependencies do not conflict with the main SwiftST environment:
-
-```bash
-./scripts/setup_cosyvoice_env.sh
-uv run python scripts/download_cosyvoice3.py
-./.cosyvoice-venv/bin/python tests/generate_cosyvoice3_samples.py
-uv run zsh demo/run_demo.sh 0 true
-```
-
-The sample generator writes `tests/cosyvoice3_samples/zero_shot_0.wav`; listen to it as a quick quality check for the isolated CosyVoice environment. When TTS is disabled, the browser shows the Generate speech control as unavailable.
-
-The default server config is `demo/config/server.yaml`; the default speech processor config is `demo/config/simulsense_vad.yaml`. Before running the demo, prepare the referenced SwiftST checkpoint and SimulSense checkpoint locally, or override the config paths:
+The default server config is `demo/config/server.yaml`; the default speech processor config is `demo/config/simulsense_vad.yaml`. Before running the demo, prepare or override these paths:
 
 ```yaml
 checkpoint: checkpoints/multilingual/rl_stream/best
 simulsense_path: checkpoints/simulsense
 ```
 
-Open the printed local URL in a browser after the server starts.
+Open the printed local URL after the server starts.
 
-## Optional XCOMET Validation
+## TTS Backends
 
-SwiftST uses the main `.venv` for training. Do not commit `.comet-venv`; it is a local helper environment for XCOMET validation only.
+The demo can synthesize translated text through `src/tts` backends.
 
-Create the main environment first:
+MagicTTS defaults:
 
-```bash
-uv sync
+```yaml
+tts:
+  common:
+    backend: magictts
+  magictts:
+    magictts_dir: third_party/MAGIC-TTS
+    magictts_checkpoint: third_party/MAGIC-TTS/checkpoints/magictts_36k.pt
 ```
 
-Then create the COMET environment:
+Place the MagicTTS checkpoint locally under `third_party/MAGIC-TTS/checkpoints/`, or override `tts.magictts.magictts_checkpoint`.
+
+CosyVoice 3 runs in `.cosyvoice-venv` so its pinned dependencies do not conflict with the main SwiftST environment. To prepare only CosyVoice:
 
 ```bash
-./scripts/setup_comet_env.sh
+git submodule update --init --recursive third_party/CosyVoice
+bash scripts/setup_cosyvoice_env.sh
+uv run python scripts/download_cosyvoice3.py
+```
+
+Generate a quick CosyVoice sample:
+
+```bash
+./.cosyvoice-venv/bin/python tests/generate_cosyvoice3_samples.py
+```
+
+Generated samples are written under `tests/cosyvoice3_samples/` and ignored by Git.
+
+## Optional COMET / XCOMET
+
+SwiftST uses the main `.venv` for training. `.comet-venv` is a separate helper environment for COMET/XCOMET validation.
+
+Create it with:
+
+```bash
+bash scripts/setup_comet_env.sh
 ```
 
 `src/st_backbone/config.yaml` keeps COMET disabled by default:
@@ -216,16 +250,10 @@ Then create the COMET environment:
 ```yaml
 recipe:
   compute_comet: false
-```
-
-To enable XCOMET validation later, set `compute_comet: true`. The config points validation to:
-
-```yaml
-recipe:
   comet_python: .comet-venv/bin/python
 ```
 
-XCOMET-XL is a gated Hugging Face model. Before validation, log in and accept the model terms on Hugging Face:
+XCOMET-XL is a gated Hugging Face model. Log in before enabling it:
 
 ```bash
 huggingface-cli login
@@ -236,11 +264,16 @@ huggingface-cli login
 Useful checks before pushing:
 
 ```bash
-git submodule status
-uv sync --frozen
-uv run python -c "import st_backbone, rl_post, stream_eval"
-uv run python -m build
 git status --short
+git submodule status
+uv lock --check
+uv sync --frozen
+uv run pytest tests/test_tts_demo.py
+uv run python -c "import st_backbone, rl_post, stream_eval, tts"
 ```
 
-The build command requires the `build` package to be available in the environment.
+To inspect ignored generated sample directories:
+
+```bash
+git status --ignored --short tests
+```
