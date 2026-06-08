@@ -114,7 +114,10 @@ def _resolve_awesome_align_args(args: list[str]) -> tuple[list[str], dict[str, s
     env_source_dir = os.environ.get("SWIFTST_AWESOME_ALIGN_DIR")
     if env_source_dir:
         candidates.append(Path(env_source_dir))
-    candidates.extend([Path.cwd() / "awesome-align", _repo_root() / "awesome-align"])
+    candidates.extend([
+        Path.cwd() / "third_party" / "awesome-align",
+        _repo_root() / "third_party" / "awesome-align",
+    ])
 
     for source_dir in candidates:
         source_dir = source_dir.resolve()

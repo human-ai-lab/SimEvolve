@@ -5,7 +5,7 @@ import logging
 import re
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, ClassVar
+from typing import ClassVar
 
 import torch
 import yaml
@@ -56,13 +56,6 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
         self.max_speech_context_seconds = float(
             getattr(config, "max_speech_context_seconds", 30.0)
         )
-        self.max_dialogue_turns = int(getattr(config, "max_dialogue_turns", 8))
-        if self.max_dialogue_turns <= 0:
-            raise ValueError(
-                "max_dialogue_turns must be positive, "
-                f"got {self.max_dialogue_turns}."
-            )
-        self._dialogue_kv_window = DialogueKVWindow(self.max_dialogue_turns)
         self._stream_state: StreamingSTState | None = None
         self._speech_context_seconds = 0.0
         self._speech_context_audio: torch.Tensor | None = None
@@ -124,7 +117,6 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
 
     def clear(self) -> None:
         self._stream_state = None
-        self._dialogue_kv_window.clear()
         self._reset_speech_buffer()
         self._history.clear()
 
@@ -140,19 +132,10 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
             src_lang=self.source_language,
             tgt_lang=self.target_language,
         )
-        self._dialogue_kv_window.reset_system_prompt(
-            _past_key_values_len(self._stream_state.past_key_values)
-        )
         self._reset_speech_buffer()
 
     def _record_dialogue_turn_cache(self, start_len: int) -> None:
-        if self._stream_state is None:
-            return
-
-        self._stream_state.past_key_values = self._dialogue_kv_window.record_turn(
-            self._stream_state.past_key_values,
-            start_len=start_len,
-        )
+        return
 
     def _current_kv_cache_len(self) -> int:
         if self._stream_state is None:
@@ -165,147 +148,6 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
         return StreamingSTState(
             past_key_values=copy.deepcopy(self._stream_state.past_key_values)
         )
-
-
-class DialogueKVWindow:
-    """Retain system prompt KV and clear dialogue turns at a fixed interval."""
-
-    def __init__(self, max_turns: int) -> None:
-        self.max_turns = max_turns
-        self.system_len = 0
-        self._turn_lengths: list[int] = []
-
-    def clear(self) -> None:
-        self.system_len = 0
-        self._turn_lengths.clear()
-
-    def reset_system_prompt(self, system_len: int) -> None:
-        self.system_len = system_len
-        self._turn_lengths.clear()
-
-    def record_turn(
-        self, past_key_values: Any | None, *, start_len: int
-    ) -> Any | None:
-        end_len = _past_key_values_len(past_key_values)
-        turn_len = end_len - start_len
-        if turn_len <= 0:
-            return past_key_values
-
-        self._turn_lengths.append(turn_len)
-        if len(self._turn_lengths) < self.max_turns:
-            return past_key_values
-
-        self._turn_lengths.clear()
-        if end_len <= self.system_len:
-            return past_key_values
-
-        return _slice_kv_cache(
-            past_key_values,
-            total_len=end_len,
-            prefix_len=self.system_len,
-            suffix_len=0,
-        )
-
-    @property
-    def turn_lengths(self) -> tuple[int, ...]:
-        return tuple(self._turn_lengths)
-
-
-def _slice_kv_cache(
-    past_key_values: Any | None,
-    *,
-    total_len: int,
-    prefix_len: int,
-    suffix_len: int,
-) -> Any | None:
-    if past_key_values is None:
-        return None
-
-    if hasattr(past_key_values, "to_legacy_cache"):
-        legacy_cache = past_key_values.to_legacy_cache()
-        sliced = _slice_legacy_kv_cache(
-            legacy_cache,
-            total_len=total_len,
-            prefix_len=prefix_len,
-            suffix_len=suffix_len,
-        )
-        from_legacy = getattr(type(past_key_values), "from_legacy_cache", None)
-        if from_legacy is None:
-            raise TypeError(
-                "Cannot prune dialogue KV cache: cache object exposes "
-                "to_legacy_cache() but not from_legacy_cache()."
-            )
-        return from_legacy(sliced)
-
-    if isinstance(past_key_values, tuple):
-        return _slice_legacy_kv_cache(
-            past_key_values,
-            total_len=total_len,
-            prefix_len=prefix_len,
-            suffix_len=suffix_len,
-        )
-
-    raise TypeError(
-        "Cannot prune dialogue KV cache of type "
-        f"{type(past_key_values).__name__}. Expected a legacy tuple cache or "
-        "a cache object with to_legacy_cache()/from_legacy_cache()."
-    )
-
-
-def _slice_legacy_kv_cache(
-    value: Any,
-    *,
-    total_len: int,
-    prefix_len: int,
-    suffix_len: int,
-) -> Any:
-    if torch.is_tensor(value):
-        if value.ndim < 2 or value.shape[-2] != total_len:
-            return value
-
-        pieces = []
-        if prefix_len > 0:
-            pieces.append(value[..., :prefix_len, :])
-        if suffix_len > 0:
-            pieces.append(value[..., total_len - suffix_len :, :])
-        if not pieces:
-            return value[..., :0, :]
-        return torch.cat(pieces, dim=-2)
-
-    if isinstance(value, tuple):
-        return tuple(
-            _slice_legacy_kv_cache(
-                item,
-                total_len=total_len,
-                prefix_len=prefix_len,
-                suffix_len=suffix_len,
-            )
-            for item in value
-        )
-
-    if isinstance(value, list):
-        return [
-            _slice_legacy_kv_cache(
-                item,
-                total_len=total_len,
-                prefix_len=prefix_len,
-                suffix_len=suffix_len,
-            )
-            for item in value
-        ]
-
-    if isinstance(value, dict):
-        return {
-            key: _slice_legacy_kv_cache(
-                item,
-                total_len=total_len,
-                prefix_len=prefix_len,
-                suffix_len=suffix_len,
-            )
-            for key, item in value.items()
-        }
-
-    return value
 
 
 SwiftSTBaseProcessor = BaseSwiftSTChunkProcessor

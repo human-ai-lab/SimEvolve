@@ -13,7 +13,6 @@ Environment overrides:
   CHUNK_SIZES="0.5 1.0 2.0 3.0 4.0 5.0"
   # Or set CHUNK_SIZE=1.0 to run one chunk size.
   MAX_SPEECH_CONTEXT_SECONDS=30.0
-  MAX_DIALOGUE_TURNS=8
   BEAM_SIZE=4
   MODEL_CONFIG=src/st_backbone/config.yaml
   INFERENCE_PROMPT=src/st_backbone/st_prompt.json
@@ -49,7 +48,6 @@ else
     chunk_sizes=(0.5 1.0 2.0 3.0 4.0 5.0)
 fi
 max_speech_context_seconds=${MAX_SPEECH_CONTEXT_SECONDS:-30.0}
-max_dialogue_turns=${MAX_DIALOGUE_TURNS:-8}
 beam_size=${BEAM_SIZE:-4}
 model_config=${MODEL_CONFIG:-${ROOT_PATH}/src/st_backbone/config.yaml}
 inference_prompt=${INFERENCE_PROMPT:-${ROOT_PATH}/src/st_backbone/st_prompt.json}
@@ -117,7 +115,6 @@ export TGT_LANG=${tgt_lang}
 export RUNTIME_DEVICE=${runtime_device}
 export CHUNK_SIZE=${chunk_size}
 export MAX_SPEECH_CONTEXT_SECONDS=${max_speech_context_seconds}
-export MAX_DIALOGUE_TURNS=${max_dialogue_turns}
 export BEAM_SIZE=${beam_size}
 export MODEL_CONFIG=${model_config}
 export INFERENCE_PROMPT=${inference_prompt}
@@ -141,7 +138,6 @@ config["target_language"] = os.environ["TGT_LANG"]
 config["device"] = os.environ["RUNTIME_DEVICE"]
 config["speech_chunk_size"] = float(os.environ["CHUNK_SIZE"])
 config["max_speech_context_seconds"] = float(os.environ["MAX_SPEECH_CONTEXT_SECONDS"])
-config["max_dialogue_turns"] = int(os.environ["MAX_DIALOGUE_TURNS"])
 config["model_config"] = os.environ["MODEL_CONFIG"]
 config["model_config_overrides"] = {"prompt_path": os.environ["INFERENCE_PROMPT"]}
 config["detokenizer_type"] = "simuleval"
@@ -208,7 +204,6 @@ echo "------------------------------------------------"
 echo "SimulStream SwiftST ${processor_name} evaluation"
 echo "src=${src_lang}, tgt=${tgt_lang}, device=${runtime_device}, chunk=${chunk_size}s"
 echo "max_speech_context=${max_speech_context_seconds}s"
-echo "max_dialogue_turns=${max_dialogue_turns}"
 echo "data=${eval_data_path}"
 echo "config=${runtime_config}"
 echo "wav_list=${runtime_wav_list}"

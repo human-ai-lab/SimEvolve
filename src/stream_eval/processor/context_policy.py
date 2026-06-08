@@ -37,7 +37,7 @@ class FixedDurationContextPolicy:
         current_seconds: float,
         next_chunk_seconds: float,
     ) -> bool:
-        return current_seconds > 0.0 and current_seconds + next_chunk_seconds > self.max_seconds
+        return current_seconds > 0.0 and current_seconds + next_chunk_seconds >= self.max_seconds
 
     def is_full(self, *, current_seconds: float) -> bool:
         return current_seconds >= self.max_seconds

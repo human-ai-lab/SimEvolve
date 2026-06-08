@@ -217,7 +217,8 @@ class SimulSenseVADProcessor(SpeechProcessor):
         outputs: list[IncrementalOutput] = []
         while self.speech_buffer is not None and len(self.speech_buffer) >= self.speech_chunk_samples:
             speech_chunk = self.speech_buffer[: self.speech_chunk_samples]
-            self.speech_buffer = self.speech_buffer[self.speech_chunk_samples :]
+            remaining = self.speech_buffer[self.speech_chunk_samples :]
+            self.speech_buffer = remaining if len(remaining) > 0 else None
             outputs.append(self._mark_processor_called(
                 self.speech_processor.process_chunk(speech_chunk)
             ))
