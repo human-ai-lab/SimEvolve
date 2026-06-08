@@ -32,28 +32,28 @@ cd SwiftST
 > git submodule update --init --recursive
 > ```
 
-Set up the full local environment:
+- Set up the full local environment:
 
-```bash
-bash scripts/setup_env.sh
-```
+  ```bash
+  bash scripts/setup_env.sh
+  ```
 
-The setup script initializes submodules, runs `uv sync`, creates the COMET helper environment, creates the isolated CosyVoice environment, and downloads the CosyVoice 3 model into `checkpoints/cosyvoice3`.
-
-Useful setup overrides:
-
-```bash
-SKIP_COMET=1 bash scripts/setup_env.sh
-SKIP_COSYVOICE=1 bash scripts/setup_env.sh
-SKIP_COSYVOICE_MODEL=1 bash scripts/setup_env.sh
-PYTHON_VERSION=3.10 bash scripts/setup_env.sh
-```
-
-For a lighter setup, install only the main environment:
-
-```bash
-uv sync
-```
+> The setup script initializes submodules, runs `uv sync`, creates the COMET helper environment, creates the isolated CosyVoice environment, and downloads the CosyVoice 3 model into `checkpoints/cosyvoice3`.
+>
+> Useful setup overrides:
+>
+> ```bash
+> SKIP_COMET=1 bash scripts/setup_env.sh
+> SKIP_COSYVOICE=1 bash scripts/setup_env.sh
+> SKIP_COSYVOICE_MODEL=1 bash scripts/setup_env.sh
+> PYTHON_VERSION=3.10 bash scripts/setup_env.sh
+> ```
+>
+> For a lighter setup, install only the main environment:
+>
+> ```bash
+> uv sync
+> ```
 
 ## Local Files
 
