@@ -30,6 +30,14 @@ git submodule sync --recursive
 git submodule update --init --recursive
 ```
 
+To set up the full local environment in one step:
+
+```bash
+bash scripts/setup_env.sh
+```
+
+This initializes submodules, runs `uv sync`, prepares the COMET and CosyVoice virtual environments, and downloads the CosyVoice 3 model. Use `SKIP_COMET=1`, `SKIP_COSYVOICE=1`, or `SKIP_COSYVOICE_MODEL=1` to skip optional setup stages.
+
 CosyVoice 3 TTS setup for the browser demo:
 
 ```bash

@@ -37,6 +37,7 @@ checkpoints/*
 !checkpoints/.gitkeep
 outputs/
 exp_results/
+tests/*_samples/
 demo_metrics.jsonl
 runs/
 wandb/
