@@ -14,7 +14,6 @@ Environment overrides:
   SIMULSENSE_PATH=checkpoints/simulsense
   CHUNK_SIZE=2.0
   MAX_SPEECH_CONTEXT_SECONDS=30.0
-  MAX_DIALOGUE_TURNS=5
   MAX_WAIT_DURATION=6.0
   BEAM_SIZE=1
   DO_SAMPLE=1
@@ -61,7 +60,6 @@ fi
 
 chunk_size=${CHUNK_SIZE:-2.0}
 max_speech_context_seconds=${MAX_SPEECH_CONTEXT_SECONDS:-30.0}
-max_dialogue_turns=${MAX_DIALOGUE_TURNS:-5}
 max_wait_duration=${MAX_WAIT_DURATION:-6.0}
 beam_size=${BEAM_SIZE:-1}
 do_sample=${DO_SAMPLE:-1}
@@ -135,7 +133,6 @@ export TGT_LANG=${tgt_lang}
 export RUNTIME_DEVICE=${runtime_device}
 export CHUNK_SIZE=${chunk_size}
 export MAX_SPEECH_CONTEXT_SECONDS=${max_speech_context_seconds}
-export MAX_DIALOGUE_TURNS=${max_dialogue_turns}
 export MAX_WAIT_DURATION=${max_wait_duration}
 export BEAM_SIZE=${beam_size}
 export DO_SAMPLE=${do_sample}
@@ -172,7 +169,6 @@ config["target_language"] = os.environ["TGT_LANG"]
 config["device"] = os.environ["RUNTIME_DEVICE"]
 config["speech_chunk_size"] = float(os.environ["CHUNK_SIZE"])
 config["max_speech_context_seconds"] = float(os.environ["MAX_SPEECH_CONTEXT_SECONDS"])
-config["max_dialogue_turns"] = int(os.environ["MAX_DIALOGUE_TURNS"])
 config["max_wait_duration"] = float(os.environ["MAX_WAIT_DURATION"])
 config["model_config"] = os.environ["MODEL_CONFIG"]
 config["model_config_overrides"] = {"prompt_path": os.environ["INFERENCE_PROMPT"]}
@@ -249,7 +245,6 @@ PY
     echo "src=${src_lang}, tgt=${tgt_lang}, device=${runtime_device}, chunk=${chunk_size}s, threshold=${threshold}"
     echo "decode=sample=${do_sample}, beam=${beam_size}, temp=${temperature}, top_p=${top_p}, top_k=${top_k}, max_new=${max_new_tokens}"
     echo "max_speech_context=${max_speech_context_seconds}s"
-    echo "max_dialogue_turns=${max_dialogue_turns}"
     echo "max_wait_duration=${max_wait_duration}s"
     echo "data=${eval_data_path}"
     echo "config=${runtime_config}"
