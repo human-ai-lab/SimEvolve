@@ -72,6 +72,19 @@
           </span>
           <span>Live Translation</span>
         </div>
+
+        <div class="output-actions">
+          <label class="tts-toggle" title="TTS is disabled in server config">
+            <input id="generateSpeechToggle" type="checkbox" disabled />
+            <span class="switch" aria-hidden="true"></span>
+            <span>Generate speech</span>
+          </label>
+
+          <label id="voiceSelectorLabel" class="voice-select" hidden>
+            <span class="voice-label">Voice</span>
+            <select id="voiceSelect" disabled></select>
+          </label>
+        </div>
       </div>
 
       <div id="transcript-text" class="transcript"></div>
@@ -109,8 +122,14 @@
     const tgtLanguageSelect = document.getElementById("tgt_language");
     const statusText = document.getElementById("status");
     const transcriptText = document.getElementById("transcript-text");
+    const generateSpeechToggle = document.getElementById("generateSpeechToggle");
+    const ttsToggleLabel = generateSpeechToggle.closest(".tts-toggle");
+    const voiceSelect = document.getElementById("voiceSelect");
+    const voiceSelectorLabel = document.getElementById("voiceSelectorLabel");
     let textAnimator;
+    let speechAudioQueue;
     let isRecording = false;
+    let ttsAvailable = false;
 
     startBtn.disabled = true;
     srcLanguageSelect.addEventListener("change", applyLanguagePairRules);
@@ -124,6 +143,11 @@
         webui.tgt_supported_langs || [{ zh: "Chinese" }],
         "Select target language",
       );
+      const tts = config.tts || {};
+      const ttsCommon = tts.common || {};
+      ttsAvailable = Boolean(ttsCommon.enabled ?? tts.enabled);
+      fillVoices(ttsCommon, tts);
+      updateTtsToggleAvailability();
       applyLanguagePairRules();
     }).catch((error) => {
       console.error(error);
@@ -162,9 +186,13 @@
         };
         client.onservermessage = handleServerMessage;
 
+        speechAudioQueue.reset();
+
         await client.start(
           tgtLanguageSelect.value,
           srcLanguageSelect.value,
+          ttsAvailable && generateSpeechToggle.checked,
+          selectedTtsSpeaker(),
         );
 
         setupVisualizer(client.stream, client.audioContext);
@@ -193,6 +221,7 @@
 
     clearBtn.addEventListener("click", () => {
       textAnimator.reset();
+      speechAudioQueue.reset();
 
       if (client) {
         client.clearContext();
@@ -208,6 +237,26 @@
       if (message.server_busy) {
         updateStatus("Server busy", "error");
         shutdownClient();
+        return;
+      }
+
+      if (message.tts_audio) {
+        speechAudioQueue.enqueue(message.tts_audio);
+        return;
+      }
+
+      if (message.tts_error) {
+        console.warn("TTS error:", message.tts_error);
+        return;
+      }
+
+      if (message.tts_stream_end) {
+        return;
+      }
+
+      if (message.tts_unavailable) {
+        generateSpeechToggle.checked = false;
+        updateTtsToggleAvailability();
         return;
       }
 
@@ -378,11 +427,26 @@
       stopBtn.disabled = !isRecording;
       srcLanguageSelect.disabled = isRecording;
       tgtLanguageSelect.disabled = isRecording;
+      updateTtsToggleAvailability();
       updateStartAvailability();
     }
 
     function updateStartAvailability() {
       startBtn.disabled = isRecording || !tgtLanguageSelect.value;
+    }
+
+    function updateTtsToggleAvailability() {
+      generateSpeechToggle.disabled = isRecording || !ttsAvailable;
+      voiceSelectorLabel.hidden = !ttsAvailable;
+      voiceSelect.disabled = isRecording || !ttsAvailable;
+      if (!ttsAvailable) {
+        generateSpeechToggle.checked = false;
+        ttsToggleLabel.title = "TTS is disabled in server config";
+        voiceSelectorLabel.title = "TTS is disabled in server config";
+      } else {
+        ttsToggleLabel.title = "";
+        voiceSelectorLabel.title = "";
+      }
     }
 
     function applyLanguagePairRules() {
@@ -408,6 +472,9 @@
         client.shutdown();
         client = null;
       }
+      if (speechAudioQueue) {
+        speechAudioQueue.reset();
+      }
       setRecordingControls(false);
     }
 
@@ -428,6 +495,47 @@
       const host = webui.ws_hostname || config.ws_hostname || config.hostname || window.location.hostname;
       const port = webui.ws_port || config.ws_port || config.port || 8080;
       return `${protocol}://${host}:${port}`;
+    }
+
+    function fillVoices(ttsCommon, ttsConfig) {
+      const speakers = normalizeTtsSpeakers(ttsCommon, ttsConfig);
+      const defaultSpeaker = String(ttsCommon.default_speaker || "default");
+      voiceSelect.textContent = "";
+
+      speakers.forEach((speaker) => {
+        const option = document.createElement("option");
+        option.value = speaker.id;
+        option.textContent = speaker.label;
+        voiceSelect.append(option);
+      });
+
+      const hasDefault = speakers.some((speaker) => speaker.id === defaultSpeaker);
+      voiceSelect.value = hasDefault ? defaultSpeaker : (speakers[0]?.id || "default");
+    }
+
+    function normalizeTtsSpeakers(ttsCommon, ttsConfig) {
+      const configured = Array.isArray(ttsCommon.speakers) ? ttsCommon.speakers : [];
+      const speakers = configured
+        .map((speaker) => ({
+          id: String(speaker.id || "").trim(),
+          label: String(speaker.label || speaker.id || "").trim(),
+        }))
+        .filter((speaker) => speaker.id);
+
+      if (speakers.length > 0) {
+        return speakers;
+      }
+
+      const legacyPrompt = ttsCommon.prompt_wav || ttsConfig.prompt_wav || ttsCommon.prompt_text || ttsConfig.prompt_text;
+      if (legacyPrompt) {
+        return [{ id: "configured", label: "Configured Voice" }];
+      }
+
+      return [{ id: "default", label: "Default" }];
+    }
+
+    function selectedTtsSpeaker() {
+      return voiceSelect.value || "default";
     }
 
     function fillLanguages(elementId, languages, placeholder = "") {
@@ -564,7 +672,63 @@
       }
     }
 
+    class SpeechAudioQueue {
+      constructor() {
+        this.items = [];
+        this.playing = false;
+        this.currentAudio = null;
+        this.currentUrl = null;
+      }
+
+      enqueue(base64Audio) {
+        this.items.push(base64Audio);
+        this.playNext();
+      }
+
+      reset() {
+        this.items = [];
+        if (this.currentAudio) {
+          this.currentAudio.pause();
+          this.currentAudio = null;
+        }
+        if (this.currentUrl) {
+          URL.revokeObjectURL(this.currentUrl);
+          this.currentUrl = null;
+        }
+        this.playing = false;
+      }
+
+      playNext() {
+        if (this.playing || this.items.length === 0) return;
+
+        this.playing = true;
+        const base64Audio = this.items.shift();
+        const bytes = Uint8Array.from(atob(base64Audio), (char) => char.charCodeAt(0));
+        const blob = new Blob([bytes], { type: "audio/wav" });
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+
+        this.currentAudio = audio;
+        this.currentUrl = url;
+
+        const finish = () => {
+          URL.revokeObjectURL(url);
+          if (this.currentAudio === audio) {
+            this.currentAudio = null;
+            this.currentUrl = null;
+          }
+          this.playing = false;
+          this.playNext();
+        };
+
+        audio.addEventListener("ended", finish, { once: true });
+        audio.addEventListener("error", finish, { once: true });
+        audio.play().catch(finish);
+      }
+    }
+
     textAnimator = new TextAnimator(transcriptText);
+    speechAudioQueue = new SpeechAudioQueue();
 
     function parseSimpleYaml(text) {
       const root = {};
@@ -578,15 +742,25 @@
         const indent = withoutComment.match(/^ */)[0].length;
         const line = withoutComment.trim();
 
+        const isListItem = line.startsWith("- ");
+
         while (stack.length > 1 && indent <= stack[stack.length - 1].indent) {
+          const current = stack[stack.length - 1];
+          if (isListItem && Array.isArray(current.value) && indent === current.indent) {
+            break;
+          }
           stack.pop();
         }
 
         const parent = stack[stack.length - 1].value;
 
-        if (line.startsWith("- ")) {
+        if (isListItem) {
           if (!Array.isArray(parent)) continue;
-          parent.push(parseInlineMap(line.slice(2)));
+          const item = parseInlineMap(line.slice(2));
+          parent.push(item);
+          if (item && typeof item === "object" && !Array.isArray(item)) {
+            stack.push({ indent, key: null, value: item });
+          }
           continue;
         }
 

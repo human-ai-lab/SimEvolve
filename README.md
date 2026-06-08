@@ -30,6 +30,15 @@ git submodule sync --recursive
 git submodule update --init --recursive
 ```
 
+CosyVoice 3 TTS setup for the browser demo:
+
+```bash
+git submodule update --init --recursive CosyVoice
+uv run python scripts/download_cosyvoice3.py
+```
+
+The downloader stores the model under `checkpoints/cosyvoice3`, which is ignored by Git.
+
 Create the main environment:
 
 ```bash
@@ -150,6 +159,24 @@ The demo starts a local HTTP page and WebSocket server:
 ```bash
 uv run zsh demo/run_demo.sh 0
 ```
+
+The second startup argument can override `tts.enabled` without editing `demo/config/server.yaml`:
+
+```bash
+uv run zsh demo/run_demo.sh 0 true
+uv run zsh demo/run_demo.sh 0 false
+```
+
+To enable CosyVoice 3 speech generation in the demo, configure `tts.prompt_wav` and `tts.prompt_text`, then either set `tts.enabled: true` in `demo/config/server.yaml` or pass `true` as the second startup argument. CosyVoice runs in an isolated `.cosyvoice-venv` subprocess so its pinned runtime dependencies do not conflict with the main SwiftST environment:
+
+```bash
+./scripts/setup_cosyvoice_env.sh
+uv run python scripts/download_cosyvoice3.py
+./.cosyvoice-venv/bin/python tests/generate_cosyvoice3_samples.py
+uv run zsh demo/run_demo.sh 0 true
+```
+
+The sample generator writes `tests/cosyvoice3_samples/zero_shot_0.wav`; listen to it as a quick quality check for the isolated CosyVoice environment. When TTS is disabled, the browser shows the Generate speech control as unavailable.
 
 The default server config is `demo/config/server.yaml`; the default speech processor config is `demo/config/simulsense_vad.yaml`. Before running the demo, prepare the referenced SwiftST checkpoint and SimulSense checkpoint locally, or override the config paths:
 

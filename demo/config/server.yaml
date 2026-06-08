@@ -6,6 +6,49 @@ pool_size: 1
 acquire_timeout: 30
 web_directory: demo/web
 
+tts:
+  common:
+    enabled: false
+    backend: magictts # cosyvoice3 or magictts
+    stream: false
+    # Fallback threshold when target language is not listed below.
+    flush_min_units: 12
+    init_flush_min_units: 6
+    # CJK values count non-space characters; other languages count whitespace words.
+    flush_min_units_by_lang:
+      zh: 14
+      zh-cn: 14
+      zh-tw: 14
+      ja: 14
+      en: 12
+      de: 10
+    default_speaker: default
+    speakers:
+      - id: default
+        label: Default
+        prompt_wav: ""
+        prompt_text: ""
+      - id: taffy
+        label: Taffy
+        prompt_wav: "src/tts/prompt/Taffy.wav"
+        prompt_text: "src/tts/prompt/Taffy.txt"
+  cosyvoice3:
+    prompt_duration_seconds: 3.0
+    runtime: subprocess
+    python: .cosyvoice-venv/bin/python
+    model_dir: checkpoints/cosyvoice3
+    instruction_prefix: "You are a helpful assistant."
+    japanese_preprocess: mecab_unidic
+  magictts:
+    runtime: inprocess
+    python: .venv/bin/python
+    magictts_dir: MAGIC-TTS
+    magictts_checkpoint: MAGIC-TTS/checkpoints/magictts_36k.pt
+    magictts_mode: spontaneous
+    magictts_steps: 32
+    magictts_cfg_strength: 2.0
+    magictts_sway_sampling_coef: -1.0
+
 metrics:
   enabled: true
   filename: demo/demo_metrics.jsonl
