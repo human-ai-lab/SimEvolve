@@ -163,24 +163,9 @@ def audio_duration_seconds(path: Path) -> float:
 
 
 def load_audio_24k_mono(path: Path, *, sample_rate: int, hop_length: int):
-    import librosa
-    import numpy as np
-    import soundfile as sf
-    import torch
+    from tts.magictts_compat import load_audio_24k_mono as compat_load_audio_24k_mono
 
-    audio, source_sample_rate = sf.read(str(path), dtype="float32", always_2d=True)
-    if audio.shape[1] > 1:
-        audio = audio.mean(axis=1, keepdims=True)
-    if int(source_sample_rate) != sample_rate:
-        audio = librosa.resample(
-            audio[:, 0],
-            orig_sr=int(source_sample_rate),
-            target_sr=sample_rate,
-        )[:, None]
-    audio = np.ascontiguousarray(audio.T)
-    tensor = torch.from_numpy(audio)
-    frames = float(tensor.shape[-1]) / float(hop_length)
-    return tensor, frames
+    return compat_load_audio_24k_mono(path, sample_rate=sample_rate, hop_length=hop_length)
 
 
 class MagicTTSInProcessRunner:
@@ -230,6 +215,9 @@ class MagicTTSInProcessRunner:
             return self._spontaneous
         self._ensure_imports()
         import torch
+        from tts.magictts_compat import patch_magictts_audio_io
+
+        patch_magictts_audio_io()
         from f5_tts.infer.utils_infer import load_vocoder
         from f5_tts.infer.utils_infer import preprocess_ref_audio_text
         from run_spontaneous_demo import DEFAULT_TOKENIZER_PATH
@@ -260,6 +248,9 @@ class MagicTTSInProcessRunner:
             return self._controlled
         self._ensure_imports()
         import torch
+        from tts.magictts_compat import patch_magictts_audio_io, save_audio_with_soundfile
+
+        patch_magictts_audio_io()
         from f5_tts.infer.utils_infer import load_vocoder
         from ttrack_edit_synthesize import DEFAULT_PRETRAINED_CKPT
         from ttrack_edit_synthesize import DEFAULT_TOKENIZER_PATH
@@ -269,7 +260,6 @@ class MagicTTSInProcessRunner:
         from ttrack_edit_synthesize import HOP_LENGTH
         from ttrack_edit_synthesize import load_pretrained_base
         from ttrack_edit_synthesize import load_training_checkpoint
-        from ttrack_edit_synthesize import save_audio
 
         device = "cuda" if torch.cuda.is_available() else "cpu"
         model = build_model(DEFAULT_TOKENIZER_PATH)
@@ -288,7 +278,7 @@ class MagicTTSInProcessRunner:
             "device": device,
             "model": model,
             "vocoder": vocoder,
-            "save_audio": save_audio,
+            "save_audio": save_audio_with_soundfile,
             "sample_rate": TARGET_SAMPLE_RATE,
             "hop_length": HOP_LENGTH,
         }
@@ -339,6 +329,9 @@ class MagicTTSInProcessRunner:
             output_dir=cache_dir,
         )
         if prefix_context is None:
+            from tts.magictts_compat import patch_magictts_audio_io
+
+            patch_magictts_audio_io()
             from release_utils import build_prompt_prefix_context
             prefix_context = build_prompt_prefix_context(
                 prompt_audio=prompt_audio,
@@ -356,6 +349,9 @@ class MagicTTSInProcessRunner:
         self._ensure_imports()
         import soundfile as sf
         import torch
+        from tts.magictts_compat import patch_magictts_audio_io
+
+        patch_magictts_audio_io()
         from f5_tts.infer.utils_infer import infer_process
 
         state = self._load_spontaneous()

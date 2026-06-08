@@ -1077,3 +1077,27 @@ def test_vad_wrapper_waits_until_minimum_speech_buffer() -> None:
 
     assert processor._emit_ready_speech_chunks() == []
     assert len(processor.speech_buffer) == 31999
+
+
+def test_magictts_compat_loads_and_saves_soundfile_audio(tmp_path) -> None:
+    import torch
+
+    from tts.magictts_compat import load_audio_24k_mono
+    from tts.magictts_compat import load_audio_with_soundfile
+    from tts.magictts_compat import save_audio_with_soundfile
+
+    wav_path = tmp_path / "compat.wav"
+    audio = torch.stack([
+        torch.linspace(-0.5, 0.5, 2400),
+        torch.linspace(0.5, -0.5, 2400),
+    ])
+
+    save_audio_with_soundfile(wav_path, audio, 24000)
+
+    loaded, sample_rate = load_audio_with_soundfile(wav_path)
+    assert sample_rate == 24000
+    assert loaded.shape == (2, 2400)
+
+    mono, frames = load_audio_24k_mono(wav_path, sample_rate=24000, hop_length=256)
+    assert mono.shape == (1, 2400)
+    assert frames == 2400 / 256

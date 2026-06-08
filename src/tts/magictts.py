@@ -11,6 +11,7 @@ import numpy as np
 from scipy.io import wavfile
 
 from .backend import AudioChunk
+from .magictts_compat import patch_magictts_audio_io
 
 
 LOGGER = logging.getLogger(__name__)
@@ -195,6 +196,7 @@ class MagicTTSBackend:
             except ModuleNotFoundError:
                 return
             sys.modules["rjieba"] = _jieba
+        patch_magictts_audio_io()
 
     def _validate_config(self) -> None:
         if not self.magictts_dir.exists():
