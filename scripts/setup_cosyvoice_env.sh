@@ -5,9 +5,9 @@ ROOT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COSYVOICE_VENV="${COSYVOICE_VENV:-${ROOT_PATH}/.cosyvoice-venv}"
 PYTHON_VERSION="${PYTHON_VERSION:-3.10}"
 
-if [[ ! -f "${ROOT_PATH}/CosyVoice/requirements.txt" ]]; then
-  echo "CosyVoice requirements not found: ${ROOT_PATH}/CosyVoice/requirements.txt" >&2
-  echo "Run git submodule update --init --recursive CosyVoice first." >&2
+if [[ ! -f "${ROOT_PATH}/third_party/CosyVoice/requirements.txt" ]]; then
+  echo "CosyVoice requirements not found: ${ROOT_PATH}/third_party/CosyVoice/requirements.txt" >&2
+  echo "Run git submodule update --init --recursive third_party/CosyVoice first." >&2
   exit 1
 fi
 
@@ -16,7 +16,7 @@ uv venv "${COSYVOICE_VENV}" --python "${PYTHON_VERSION}"
 NORMALIZED_REQUIREMENTS="$(mktemp /tmp/swiftst-cosyvoice-requirements.XXXXXX.txt)"
 trap 'rm -f "${NORMALIZED_REQUIREMENTS}"' EXIT
 sed 's/^protobuf==4\.25$/protobuf==4.25.3/' \
-  "${ROOT_PATH}/CosyVoice/requirements.txt" > "${NORMALIZED_REQUIREMENTS}"
+  "${ROOT_PATH}/third_party/CosyVoice/requirements.txt" > "${NORMALIZED_REQUIREMENTS}"
 
 uv pip install \
   --python "${COSYVOICE_VENV}/bin/python" \
@@ -47,8 +47,8 @@ PY
 cat > "${COSYVOICE_SITE_PACKAGES}/swiftst-cosyvoice-paths.pth" <<EOF
 ${ROOT_PATH}/src
 ${ROOT_PATH}
-${ROOT_PATH}/CosyVoice
-${ROOT_PATH}/CosyVoice/third_party/Matcha-TTS
+${ROOT_PATH}/third_party/CosyVoice
+${ROOT_PATH}/third_party/CosyVoice/third_party/Matcha-TTS
 EOF
 
 "${COSYVOICE_VENV}/bin/python" - <<'PY'

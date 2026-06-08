@@ -21,9 +21,9 @@ class MagicTTSBackend:
     def __init__(self, config: SimpleNamespace, root_dir: Path) -> None:
         self.config = config
         self.root_dir = root_dir
-        self.magictts_dir = self._resolve_path(getattr(config, "magictts_dir", "MAGIC-TTS"))
+        self.magictts_dir = self._resolve_path(getattr(config, "magictts_dir", "third_party/MAGIC-TTS"))
         self.checkpoint = self._resolve_path(
-            getattr(config, "magictts_checkpoint", "MAGIC-TTS/checkpoints/magictts_36k.pt")
+            getattr(config, "magictts_checkpoint", "third_party/MAGIC-TTS/checkpoints/magictts_36k.pt")
         )
         self.prompt_wav = self._optional_path(getattr(config, "prompt_wav", ""))
         self.prompt_text = self._load_prompt_text(str(getattr(config, "prompt_text", "")).strip())

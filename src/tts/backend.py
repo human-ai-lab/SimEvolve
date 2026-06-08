@@ -155,11 +155,11 @@ class SubprocessTTSBackend:
             str(site_packages),
             str(self.root_dir / "src"),
             str(self.root_dir),
-            str(self.root_dir / "CosyVoice"),
-            str(self.root_dir / "CosyVoice" / "third_party" / "Matcha-TTS"),
-            str(self.root_dir / "MAGIC-TTS"),
-            str(self.root_dir / "MAGIC-TTS" / "inference"),
-            str(self.root_dir / "MAGIC-TTS" / "vendor" / "f5tts_duration_ft"),
+            str(self.root_dir / "third_party" / "CosyVoice"),
+            str(self.root_dir / "third_party" / "CosyVoice" / "third_party" / "Matcha-TTS"),
+            str(self.root_dir / "third_party" / "MAGIC-TTS"),
+            str(self.root_dir / "third_party" / "MAGIC-TTS" / "inference"),
+            str(self.root_dir / "third_party" / "MAGIC-TTS" / "vendor" / "f5tts_duration_ft"),
         ]
         if env.get("PYTHONPATH"):
             pythonpath.append(env["PYTHONPATH"])

@@ -62,5 +62,5 @@ hf_cache/
 pretrained/
 
 # External project generated files
-MAGIC-TTS/*.egg-info/
-MAGIC-TTS/magictts.egg-info/
+third_party/MAGIC-TTS/*.egg-info/
+third_party/MAGIC-TTS/magictts.egg-info/

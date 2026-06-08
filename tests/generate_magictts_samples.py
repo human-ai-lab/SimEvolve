@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
-MAGICTTS_DIR = ROOT_DIR / "MAGIC-TTS"
+MAGICTTS_DIR = ROOT_DIR / "third_party" / "MAGIC-TTS"
 RUN_MAGICTTS = MAGICTTS_DIR / "inference" / "run_magictts.py"
 REEXEC_ENV = "SWIFTST_MAGICTTS_SAMPLE_REEXEC"
 
@@ -51,7 +51,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Run MAGIC-TTS bilingual RTF benchmarks for spontaneous and duration-controlled inputs.",
     )
-    parser.add_argument("--checkpoint", default="MAGIC-TTS/checkpoints/magictts_36k.pt")
+    parser.add_argument("--checkpoint", default="third_party/MAGIC-TTS/checkpoints/magictts_36k.pt")
     parser.add_argument("--output-dir", type=Path, default=Path("tests/magictts_samples"))
     parser.add_argument(
         "--languages",

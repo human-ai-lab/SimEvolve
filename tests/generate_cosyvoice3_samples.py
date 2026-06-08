@@ -25,7 +25,7 @@ def ensure_cosyvoice_python() -> None:
 
 ensure_cosyvoice_python()
 
-COSYVOICE_DIR = ROOT_DIR / "CosyVoice"
+COSYVOICE_DIR = ROOT_DIR / "third_party" / "CosyVoice"
 MATCHA_DIR = COSYVOICE_DIR / "third_party" / "Matcha-TTS"
 
 # Match CosyVoice/example.py before importing AutoModel.

@@ -12,7 +12,7 @@ This repository is intended to be used from a source checkout with `uv`. Dataset
 - `src/simul_eval`: SimulEval policies and scoring helpers.
 - `src/analysis`: monotonicity, NLI, and plotting utilities.
 - `demo`: WebSocket server and browser UI for local streaming demos.
-- `MAGIC-TTS`, `awesome-align`: Git submodules used by training, demo, and analysis workflows.
+- `third_party/MAGIC-TTS`, `third_party/CosyVoice`, `third_party/awesome-align`: Git submodules used by training, demo, and analysis workflows.
 
 ## Installation
 
@@ -41,7 +41,7 @@ This initializes submodules, runs `uv sync`, prepares the COMET and CosyVoice vi
 CosyVoice 3 TTS setup for the browser demo:
 
 ```bash
-git submodule update --init --recursive CosyVoice
+git submodule update --init --recursive third_party/CosyVoice
 uv run python scripts/download_cosyvoice3.py
 ```
 

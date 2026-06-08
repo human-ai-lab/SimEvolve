@@ -337,7 +337,7 @@ wheels = [
 [[package]]
 name = "awesome-align"
 version = "0.1.7"
-source = { editable = "awesome-align" }
+source = { editable = "third_party/awesome-align" }
 dependencies = [
     { name = "boto3" },
     { name = "filelock" },
@@ -2083,7 +2083,7 @@ wheels = [
 [[package]]
 name = "magictts"
 version = "0.1.0"
-source = { editable = "MAGIC-TTS" }
+source = { editable = "third_party/MAGIC-TTS" }
 dependencies = [
     { name = "einops" },
     { name = "huggingface-hub" },
@@ -5001,10 +5001,10 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "awesome-align", editable = "awesome-align" },
+    { name = "awesome-align", editable = "third_party/awesome-align" },
     { name = "fairseq2", specifier = ">=0.8.1" },
     { name = "huggingface-hub" },
-    { name = "magictts", editable = "MAGIC-TTS" },
+    { name = "magictts", editable = "third_party/MAGIC-TTS" },
     { name = "mweralign", specifier = ">=1.0.1" },
     { name = "openai-whisper" },
     { name = "peft", specifier = ">=0.19.1" },

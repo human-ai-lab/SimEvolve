@@ -965,8 +965,8 @@ def normalize_tts_config(config: SimpleNamespace | None) -> SimpleNamespace:
         "magictts": {
             "runtime": "inprocess",
             "python": ".venv/bin/python",
-            "magictts_dir": "MAGIC-TTS",
-            "magictts_checkpoint": "MAGIC-TTS/checkpoints/magictts_36k.pt",
+            "magictts_dir": "third_party/MAGIC-TTS",
+            "magictts_checkpoint": "third_party/MAGIC-TTS/checkpoints/magictts_36k.pt",
             "magictts_mode": "spontaneous",
             "magictts_steps": 32,
             "magictts_cfg_strength": 2.0,

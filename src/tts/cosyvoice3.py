@@ -160,7 +160,7 @@ class CosyVoice3Backend:
         if self._model is not None:
             return self._model
 
-        cosyvoice_dir = self.root_dir / "CosyVoice"
+        cosyvoice_dir = self.root_dir / "third_party" / "CosyVoice"
         matcha_dir = cosyvoice_dir / "third_party" / "Matcha-TTS"
         for path in (matcha_dir, cosyvoice_dir):
             path_text = str(path)
@@ -172,7 +172,7 @@ class CosyVoice3Backend:
         except ImportError as exc:
             raise RuntimeError(
                 "CosyVoice is not importable. Initialize the submodule with "
-                "`git submodule update --init --recursive CosyVoice`."
+                "`git submodule update --init --recursive third_party/CosyVoice`."
             ) from exc
 
         self._install_load_wav_fallback()
