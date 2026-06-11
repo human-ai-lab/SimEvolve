@@ -11,7 +11,7 @@ Source format:
   <dataset>:<src_lang>-<tgt_lang>[:manifest_root[:audio_root[:train_split[:valid_split]]]]
 
 Example:
-  uv run zsh src/rl_post/train_grpo.sh 0 1 st_multi_grpo train_st_asr_filtered dev_acl6060 \
+  uv run zsh src/rl_post/train_stream_grpo.sh 0 1 st_multi_grpo train_st_asr_filtered dev_acl6060 \
     checkpoints/multilingual/st_multi/checkpoints/step_40000 \
     covost:en-zh \
     must-c:en-fr \
