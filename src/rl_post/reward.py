@@ -5,7 +5,6 @@ import json
 import logging
 import os
 import subprocess
-import sys
 import threading
 import time
 from collections import deque
@@ -318,172 +317,56 @@ class MonotonicityRewardScorer:
         return self._tokenizers[lang]
 
 
-class NLIRepetitionRewardScorer:
+class NGramRepetitionRewardScorer:
     name = "repetition"
 
     def __init__(self, cfg: dict[str, Any]) -> None:
         reward_cfg = cfg.get("reward", {})
-        raw_python = reward_cfg.get("nli_python")
-        self.python = Path(str(raw_python if raw_python is not None else sys.executable))
-        self.model_name = str(reward_cfg.get("nli_model", "joeddav/xlm-roberta-large-xnli"))
-        self.batch_size = int(reward_cfg.get("nli_batch_size", 16))
-        self.request_size = int(reward_cfg.get("nli_request_size", 128))
-        self.device = str(reward_cfg.get("nli_device", "auto"))
-        self.visible_devices = reward_cfg.get("nli_visible_devices")
-        self._process: subprocess.Popen[str] | None = None
-        self._stderr_tail: deque[str] = deque(maxlen=50)
-        self._stderr_thread: threading.Thread | None = None
-        self._start_process()
-        atexit.register(self.close)
+        self.threshold = float(reward_cfg.get("repetition_threshold", 0.65))
 
     def score_rollouts(self, rollouts: list[Any]) -> list[float]:
-        pair_ranges: list[tuple[int, int]] = []
-        premises: list[str] = []
-        hypotheses: list[str] = []
+        scores: list[float] = []
         for rollout in rollouts:
-            start = len(premises)
-            chunks = [
-                _lang_normalize(str(text), str(rollout.sample.get("tgt_lang", "")))
-                for text in getattr(rollout, "chunk_texts", [])
-            ]
-            for left, right in zip(chunks, chunks[1:]):
-                if not left or not right:
+            tgt_lang = str(rollout.sample.get("tgt_lang", "")).lower()
+            chunk_texts = [str(text) for text in getattr(rollout, "chunk_texts", [])]
+            penalties: list[float] = []
+            for previous, current in zip(chunk_texts, chunk_texts[1:]):
+                current_ngrams = self._ngrams(current, tgt_lang)
+                if not current_ngrams:
                     continue
-                premises.append(left)
-                hypotheses.append(right)
-            pair_ranges.append((start, len(premises)))
+                previous_ngrams = self._ngrams(previous, tgt_lang)
+                if not previous_ngrams:
+                    continue
+                repeat_rate = len(current_ngrams & previous_ngrams) / len(current_ngrams)
+                penalties.append(max(0.0, repeat_rate - self.threshold))
+            scores.append(_mean(penalties))
 
-        if not premises:
-            scores = [0.0] * len(rollouts)
-            logger.info("NLI repetition mean score: %.6f", _mean(scores))
-            return scores
-
-        forward = self._score_pairs(premises, hypotheses)
-        backward = self._score_pairs(hypotheses, premises)
-        pair_scores = [max(left, right) for left, right in zip(forward, backward, strict=True)]
-        scores = [
-            _mean(pair_scores[start:end]) if end > start else 0.0
-            for start, end in pair_ranges
-        ]
-        logger.info("NLI repetition mean score: %.6f", _mean(scores))
+        logger.info("N-gram repetition mean score: %.6f", _mean(scores))
         return scores
 
     def close(self) -> None:
-        process = self._process
-        self._process = None
-        if process is None or process.poll() is not None:
-            return
-        try:
-            if process.stdin is not None:
-                process.stdin.write(json.dumps({"cmd": "shutdown"}) + "\n")
-                process.stdin.flush()
-            process.wait(timeout=10)
-        except Exception:
-            process.terminate()
+        pass
 
-    def _start_process(self) -> None:
-        python = self.python
-        if not python.is_absolute():
-            python = Path.cwd() / python
-        if not python.is_file():
-            raise RuntimeError(f"NLI Python interpreter not found: {python}. Set reward.nli_python.")
+    def _ngrams(self, text: str, lang: str) -> set[tuple[str, ...] | str]:
+        if lang in {"zh", "ja"}:
+            chars = _lang_normalize(text, lang)
+            return self._char_ngrams(chars, 4)
+        if lang in {"de", "en"}:
+            words = _lang_normalize(text, lang).split()
+            return self._word_ngrams(words, 3)
+        raise ValueError(f"Unsupported target language for n-gram repetition reward: {lang}")
 
-        env = os.environ.copy()
-        env.setdefault("MPLCONFIGDIR", "/tmp")
-        if self.visible_devices is not None:
-            env["CUDA_VISIBLE_DEVICES"] = str(self.visible_devices)
+    @staticmethod
+    def _char_ngrams(text: str, n: int) -> set[str]:
+        if len(text) < n:
+            return set()
+        return {text[index : index + n] for index in range(len(text) - n + 1)}
 
-        cmd = [
-            str(python),
-            "-u",
-            "-c",
-            _NLI_SERVER_SCRIPT,
-            self.model_name,
-            str(self.batch_size),
-            self.device,
-        ]
-        logger.info(
-            "Starting persistent NLI scorer: model=%s batch_size=%d device=%s visible_devices=%s.",
-            self.model_name,
-            self.batch_size,
-            self.device,
-            self.visible_devices if self.visible_devices is not None else "inherit",
-        )
-        self._process = subprocess.Popen(
-            cmd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            env=env,
-            bufsize=1,
-        )
-        self._start_stderr_drain()
-        ready = self._read_response()
-        if ready.get("status") != "ready":
-            raise RuntimeError(f"NLI scorer did not start correctly: {ready}")
-        logger.info("NLI scorer diagnostics: %s", ready.get("diagnostics", {}))
-
-    def _start_stderr_drain(self) -> None:
-        process = self._process
-        if process is None or process.stderr is None:
-            return
-
-        def drain_stderr() -> None:
-            assert process.stderr is not None
-            for line in process.stderr:
-                text = line.rstrip()
-                if text:
-                    self._stderr_tail.append(text)
-                    logger.debug("NLI stderr: %s", text)
-
-        self._stderr_thread = threading.Thread(target=drain_stderr, name="nli-stderr", daemon=True)
-        self._stderr_thread.start()
-
-    def _score_pairs(self, premises: list[str], hypotheses: list[str]) -> list[float]:
-        if len(premises) != len(hypotheses):
-            raise ValueError("NLI premises and hypotheses must have the same length.")
-        if not premises:
-            return []
-
-        scores: list[float] = []
-        request_size = self.request_size if self.request_size > 0 else len(premises)
-        for offset in range(0, len(premises), request_size):
-            response = self._score_with_process(
-                premises[offset : offset + request_size],
-                hypotheses[offset : offset + request_size],
-            )
-            scores.extend(response)
-        return scores
-
-    def _score_with_process(self, premises: list[str], hypotheses: list[str]) -> list[float]:
-        process = self._process
-        if process is None or process.poll() is not None:
-            raise RuntimeError("Persistent NLI scorer is not running.")
-        if process.stdin is None:
-            raise RuntimeError("Persistent NLI scorer stdin is closed.")
-
-        process.stdin.write(
-            json.dumps({"premises": premises, "hypotheses": hypotheses}, ensure_ascii=False) + "\n"
-        )
-        process.stdin.flush()
-        response = self._read_response()
-        if "error" in response:
-            raise RuntimeError(f"NLI scorer failed: {response['error']}")
-        scores = [float(score) for score in response["entailment"]]
-        if len(scores) != len(premises):
-            raise RuntimeError(f"NLI returned {len(scores)} score(s) for {len(premises)} pair(s).")
-        return scores
-
-    def _read_response(self) -> dict[str, Any]:
-        process = self._process
-        if process is None or process.stdout is None:
-            raise RuntimeError("Persistent NLI scorer stdout is closed.")
-        line = process.stdout.readline()
-        if not line:
-            stderr = "\n".join(self._stderr_tail)
-            raise RuntimeError(f"Persistent NLI scorer exited unexpectedly. stderr:\n{stderr}")
-        return json.loads(line)
+    @staticmethod
+    def _word_ngrams(words: list[str], n: int) -> set[tuple[str, ...]]:
+        if len(words) < n:
+            return set()
+        return {tuple(words[index : index + n]) for index in range(len(words) - n + 1)}
 
 
 class EosBonusRewardScorer:
@@ -536,7 +419,7 @@ class CompositeRewardScorer(RewardScorer):
         self.comet_weight = float(reward_cfg.get("comet_weight", 1.0))
         self.monotonicity_coef = float(reward_cfg.get("monotonicity_coef", 0.2))
         self.monotonicity_threshold = float(reward_cfg.get("monotonicity_threshold", 0.9))
-        self.repetition_coef = float(reward_cfg.get("repetition_coef", 0.2))
+        self.repetition_coef = float(reward_cfg.get("repetition_coef", 0.05))
         self.eos_bonus_coef = float(reward_cfg.get("eos_bonus_coef", 0.05))
 
         self.comet = comet_scorer or XCometRewardScorer(cfg)
@@ -550,7 +433,7 @@ class CompositeRewardScorer(RewardScorer):
         self.repetition = (
             repetition_scorer
             if repetition_scorer is not None
-            else NLIRepetitionRewardScorer(cfg)
+            else NGramRepetitionRewardScorer(cfg)
             if bool(reward_cfg.get("repetition_enabled", True))
             else ConstantComponentScorer("repetition", 0.0)
         )
@@ -625,82 +508,6 @@ class CompositeRewardScorer(RewardScorer):
     def close(self) -> None:
         for scorer in (self.comet, self.monotonicity, self.repetition, self.eos_bonus):
             scorer.close()
-
-
-_NLI_SERVER_SCRIPT = r'''
-import json
-import os
-import sys
-import traceback
-import torch
-from transformers import AutoModelForSequenceClassification, AutoTokenizer
-
-
-LABEL_NAMES = ("contradiction", "neutral", "entailment")
-
-
-def resolve_device(raw):
-    if raw in (None, "auto"):
-        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    return torch.device(raw)
-
-
-def label_indices(id2label):
-    indices = {}
-    for index, label in id2label.items():
-        normalized = str(label).lower()
-        for name in LABEL_NAMES:
-            if name in normalized:
-                indices[name] = int(index)
-                break
-    missing = [name for name in LABEL_NAMES if name not in indices]
-    if missing:
-        raise ValueError(f"Could not find NLI label(s) {missing} in model labels: {id2label}")
-    return indices
-
-
-model_name, batch_size, device_name = sys.argv[1:]
-device = resolve_device(device_name)
-tokenizer = AutoTokenizer.from_pretrained(model_name)
-model = AutoModelForSequenceClassification.from_pretrained(model_name).to(device)
-model.eval()
-indices = label_indices({int(key): value for key, value in model.config.id2label.items()})
-diagnostics = {
-    "cuda_available": torch.cuda.is_available(),
-    "cuda_device_count": torch.cuda.device_count(),
-    "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES"),
-    "device": str(device),
-    "entailment_index": indices["entailment"],
-}
-print(json.dumps({"status": "ready", "diagnostics": diagnostics}), flush=True)
-
-for line in sys.stdin:
-    try:
-        request = json.loads(line)
-        if request.get("cmd") == "shutdown":
-            break
-        premises = request["premises"]
-        hypotheses = request["hypotheses"]
-        scores = []
-        with torch.no_grad():
-            for start in range(0, len(premises), int(batch_size)):
-                batch_premises = premises[start : start + int(batch_size)]
-                batch_hypotheses = hypotheses[start : start + int(batch_size)]
-                inputs = tokenizer(
-                    batch_premises,
-                    batch_hypotheses,
-                    return_tensors="pt",
-                    padding=True,
-                    truncation=True,
-                )
-                inputs = {key: value.to(device) for key, value in inputs.items()}
-                logits = model(**inputs).logits
-                probs = torch.softmax(logits, dim=-1).detach().cpu()
-                scores.extend(float(row[indices["entailment"]]) for row in probs)
-        print(json.dumps({"entailment": scores}), flush=True)
-    except Exception:
-        print(json.dumps({"error": traceback.format_exc()}), flush=True)
-'''
 
 
 _XCOMET_SERVER_SCRIPT = r'''
