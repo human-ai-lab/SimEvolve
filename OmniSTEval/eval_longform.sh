@@ -1,0 +1,256 @@
+#!/usr/bin/env zsh
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+Usage:
+  zsh OmniSTEval/eval_longform.sh <result_dir> [src_lang] [tgt_lang] [eval_data] [device]
+
+Example:
+  zsh OmniSTEval/eval_longform.sh exp_results/stream_results/en-zh/simulsense_comet-mono-rep
+  zsh OmniSTEval/eval_longform.sh exp_results/stream_results/en-zh/simulsense_comet-mono-rep en zh stream_eval_acl cpu
+
+Environment overrides:
+  OMNISTEVAL_BIN=OmniSTEval/.venv/bin/omnisteval
+  RUN_COMET=1
+  COMET_MODEL=Unbabel/wmt22-comet-da
+  CHAR_LEVEL=auto
+  OFFSET_DELAYS=0
+
+The script evaluates every direct thred_* subdirectory with:
+  omnisteval longform --hypothesis_format simulstream
+
+Each threshold writes outputs under:
+  <result_dir>/thred_*/omnisteval_longform/
+EOF
+}
+
+if [[ $# -eq 0 || "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    usage
+    exit 0
+fi
+
+if [[ $# -lt 1 || $# -gt 5 ]]; then
+    usage
+    exit 2
+fi
+
+SCRIPT_PATH=${(%):-%x}
+SCRIPT_DIR=${SCRIPT_PATH:A:h}
+ROOT_PATH=$(cd "${SCRIPT_DIR}/.." && pwd)
+
+result_arg=$1
+if [[ "${result_arg}" = /* ]]; then
+    result_dir=${result_arg:A}
+else
+    result_dir=${ROOT_PATH}/${result_arg}
+    result_dir=${result_dir:A}
+fi
+
+if [[ ! -d "${result_dir}" ]]; then
+    echo "Result directory does not exist: ${result_dir}" >&2
+    exit 1
+fi
+
+infer_lang_pair() {
+    local path=$1
+    local -a parts
+    parts=("${(@s:/:)path}")
+
+    local part
+    for part in "${parts[@]}"; do
+        if [[ "${part}" =~ '^[[:alpha:]][[:alnum:]_]*-[[:alpha:]][[:alnum:]_-]*$' ]]; then
+            echo "${part}"
+            return 0
+        fi
+    done
+
+    return 1
+}
+
+lang_pair=$(infer_lang_pair "${result_dir}" || true)
+src_lang=${2:-}
+tgt_lang=${3:-}
+
+if [[ -z "${src_lang}" || -z "${tgt_lang}" ]]; then
+    if [[ -z "${lang_pair}" ]]; then
+        echo "Could not infer src_lang/tgt_lang from result path. Pass them explicitly." >&2
+        exit 1
+    fi
+    src_lang=${src_lang:-${lang_pair%%-*}}
+    tgt_lang=${tgt_lang:-${lang_pair#*-}}
+fi
+
+eval_data=${4:-stream_eval_acl}
+device=${5:-cpu}
+
+omnisteval_bin=${OMNISTEVAL_BIN:-${SCRIPT_DIR}/.venv/bin/omnisteval}
+if [[ "${omnisteval_bin}" != /* ]]; then
+    omnisteval_bin=${ROOT_PATH}/${omnisteval_bin}
+fi
+omnisteval_bin=${omnisteval_bin:A}
+
+if [[ ! -x "${omnisteval_bin}" ]]; then
+    echo "OmniSTEval CLI not found or not executable: ${omnisteval_bin}" >&2
+    echo "Install the isolated environment first, or set OMNISTEVAL_BIN=/path/to/omnisteval." >&2
+    exit 1
+fi
+
+case "${device}" in
+    cpu)
+        export CUDA_VISIBLE_DEVICES=""
+        ;;
+    <->)
+        export CUDA_VISIBLE_DEVICES=${device}
+        ;;
+    cuda|cuda:*)
+        ;;
+    *)
+        echo "Unsupported device '${device}'. Use cpu, a GPU id like 0, cuda, or cuda:<id>." >&2
+        exit 1
+        ;;
+esac
+
+eval_data_path=${ROOT_PATH}/data/evaluation_data/${src_lang}-${tgt_lang}/${eval_data}
+speech_segmentation=${eval_data_path}/acl6060.yaml
+ref_sentences_file=${eval_data_path}/tgt_segments.txt
+source_sentences_file=${eval_data_path}/src_segments.txt
+
+for required_file in "${speech_segmentation}" "${ref_sentences_file}"; do
+    if [[ ! -f "${required_file}" ]]; then
+        echo "Missing required file: ${required_file}" >&2
+        exit 1
+    fi
+done
+
+run_comet=${RUN_COMET:-1}
+if [[ "${run_comet}" == "1" && ! -f "${source_sentences_file}" ]]; then
+    echo "Missing required COMET source file: ${source_sentences_file}" >&2
+    echo "Set RUN_COMET=0 to skip COMET scoring." >&2
+    exit 1
+fi
+
+case "${tgt_lang}" in
+    zh|zh-cn|zh-tw)
+        bleu_tokenizer=zh
+        default_level=char
+        lang_arg=()
+        ;;
+    ja)
+        bleu_tokenizer=ja-mecab
+        default_level=char
+        lang_arg=()
+        ;;
+    *)
+        bleu_tokenizer=13a
+        default_level=word
+        lang_arg=(--lang "${tgt_lang}")
+        ;;
+esac
+
+char_level=${CHAR_LEVEL:-auto}
+case "${char_level}" in
+    auto)
+        if [[ "${default_level}" == "char" ]]; then
+            level_arg=(--char_level)
+        else
+            level_arg=(--word_level)
+        fi
+        ;;
+    1|true|yes|y)
+        level_arg=(--char_level)
+        ;;
+    0|false|no|n)
+        level_arg=(--word_level)
+        ;;
+    *)
+        echo "Unsupported CHAR_LEVEL='${char_level}'. Use auto, 1, or 0." >&2
+        exit 1
+        ;;
+esac
+
+offset_delays=${OFFSET_DELAYS:-0}
+case "${offset_delays}" in
+    1|true|yes|y)
+        offset_arg=(--offset_delays)
+        ;;
+    0|false|no|n)
+        offset_arg=()
+        ;;
+    *)
+        echo "Unsupported OFFSET_DELAYS='${offset_delays}'. Use 1 or 0." >&2
+        exit 1
+        ;;
+esac
+
+comet_model=${COMET_MODEL:-Unbabel/wmt22-comet-da}
+metric_args=(--bleu_tokenizer "${bleu_tokenizer}")
+if [[ "${run_comet}" == "1" ]]; then
+    metric_args+=(--comet --source_sentences_file "${source_sentences_file}" --comet_model "${comet_model}")
+elif [[ "${run_comet}" != "0" ]]; then
+    echo "Unsupported RUN_COMET='${run_comet}'. Use 1 or 0." >&2
+    exit 1
+fi
+
+threshold_dirs=("${result_dir}"/thred_*(N/))
+if (( ${#threshold_dirs[@]} == 0 )); then
+    echo "No threshold directories found under: ${result_dir}" >&2
+    exit 1
+fi
+
+echo "OmniSTEval longform evaluation"
+echo "result_dir=${result_dir}"
+echo "src=${src_lang}, tgt=${tgt_lang}, eval_data=${eval_data}, device=${device}"
+echo "speech_segmentation=${speech_segmentation}"
+echo "ref_sentences_file=${ref_sentences_file}"
+echo "run_comet=${run_comet}"
+if [[ "${run_comet}" == "1" ]]; then
+    echo "comet_model=${comet_model}"
+fi
+echo
+for threshold_dir in "${threshold_dirs[@]}"; do
+    jsonl_files=("${threshold_dir}"/*.jsonl(N.))
+    yaml_files=("${threshold_dir}"/*.processor.yaml(N.))
+
+    nonempty_jsonl_files=()
+    local_file=
+    for local_file in "${jsonl_files[@]}"; do
+        if [[ -s "${local_file}" ]]; then
+            nonempty_jsonl_files+=("${local_file}")
+        fi
+    done
+
+    if (( ${#nonempty_jsonl_files[@]} != 1 )); then
+        echo "Expected exactly one non-empty *.jsonl in ${threshold_dir}, found ${#nonempty_jsonl_files[@]}." >&2
+        exit 1
+    fi
+
+    if (( ${#yaml_files[@]} != 1 )); then
+        echo "Expected exactly one *.processor.yaml in ${threshold_dir}, found ${#yaml_files[@]}." >&2
+        exit 1
+    fi
+
+    hypothesis_file=${nonempty_jsonl_files[1]}
+    simulstream_config_file=${yaml_files[1]}
+    output_folder=${threshold_dir}/omnisteval_longform
+
+    echo "------------------------------------------------"
+    echo "threshold=${threshold_dir:t}"
+    echo "hypothesis_file=${hypothesis_file}"
+    echo "simulstream_config_file=${simulstream_config_file}"
+    echo "output_folder=${output_folder}"
+
+    "${omnisteval_bin}" longform \
+        --speech_segmentation "${speech_segmentation}" \
+        --ref_sentences_file "${ref_sentences_file}" \
+        --hypothesis_file "${hypothesis_file}" \
+        --simulstream_config_file "${simulstream_config_file}" \
+        --hypothesis_format simulstream \
+        "${(@)lang_arg}" \
+        "${(@)level_arg}" \
+        "${(@)offset_arg}" \
+        "${(@)metric_args}" \
+        --output_folder "${output_folder}"
+done
+
+echo "Done. OmniSTEval outputs were written under each thred_*/omnisteval_longform directory."
