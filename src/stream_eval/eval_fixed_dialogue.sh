@@ -4,10 +4,10 @@ set -euo pipefail
 usage() {
     cat <<'EOF'
 Usage:
-  zsh src/stream_eval/eval_naive_dialogue.sh <src_lang> <tgt_lang> <device> <eval_data_name> [checkpoint] [output_name]
+  zsh src/stream_eval/eval_fixed_dialogue.sh <src_lang> <tgt_lang> <device> <eval_data_name> [checkpoint] [output_name]
 
 Example:
-  zsh src/stream_eval/eval_naive_dialogue.sh en zh 0 stream_eval_acl checkpoints/covost/st_backbone_covost/ws_2.f3820fc3/checkpoints/step_6000
+  zsh src/stream_eval/eval_fixed_dialogue.sh en zh 0 stream_eval_acl checkpoints/covost/st_backbone_covost/ws_2.f3820fc3/checkpoints/step_6000
 
 Environment overrides:
   CHUNK_SIZES="0.5 1.0 2.0 3.0 4.0 5.0"
@@ -16,9 +16,9 @@ Environment overrides:
   BEAM_SIZE=4
   MODEL_CONFIG=src/st_backbone/config.yaml
   INFERENCE_PROMPT=src/st_backbone/st_prompt.json
-  BASE_CONFIG=src/stream_eval/config/naive_processor.yaml
+  BASE_CONFIG=src/stream_eval/config/fixed_processor.yaml
   EXP_ROOT=exp_results/stream_results
-  PROCESSOR_NAME=SwiftST-naive-dialogue
+  PROCESSOR_NAME=SwiftST-fixed-dialogue
 EOF
 }
 
@@ -49,9 +49,9 @@ max_speech_context_seconds=${MAX_SPEECH_CONTEXT_SECONDS:-30.0}
 beam_size=${BEAM_SIZE:-4}
 model_config=${MODEL_CONFIG:-${ROOT_PATH}/src/st_backbone/config.yaml}
 inference_prompt=${INFERENCE_PROMPT:-${ROOT_PATH}/src/st_backbone/st_prompt.json}
-base_config=${BASE_CONFIG:-${SCRIPT_DIR}/config/naive_processor.yaml}
+base_config=${BASE_CONFIG:-${SCRIPT_DIR}/config/fixed_processor.yaml}
 exp_root=${EXP_ROOT:-${ROOT_PATH}/exp_results/stream_results}
-processor_name=${PROCESSOR_NAME:-SwiftST-naive-dialogue}
+processor_name=${PROCESSOR_NAME:-SwiftST-fixed-dialogue}
 
 case "${device_arg}" in
     cpu|cuda|cuda:*)

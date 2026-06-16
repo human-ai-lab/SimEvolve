@@ -4,10 +4,10 @@ set -euo pipefail
 usage() {
     cat <<'EOF'
 Usage:
-  zsh src/simul_eval/eval_naive.sh <src_lang> <tgt_lang> <device> <eval_data_name> [checkpoint] [exp_name]
+  zsh src/simul_eval/eval_fixed.sh <src_lang> <tgt_lang> <device> <eval_data_name> [checkpoint] [exp_name]
 
 Example:
-  zsh src/simul_eval/eval_naive.sh en zh 0 simul_eval_acl checkpoints/covost/st_backbone_covost/ws_2.f3820fc3/checkpoints/step_6000
+  zsh src/simul_eval/eval_fixed.sh en zh 0 simul_eval_acl checkpoints/covost/st_backbone_covost/ws_2.f3820fc3/checkpoints/step_6000
 
 Environment overrides:
   BEAM_SIZE=4
@@ -16,7 +16,7 @@ Environment overrides:
   INFERENCE_PROMPT=src/st_backbone/st_prompt.json
   EXP_ROOT=exp_results/simuleval_results
   EXP_NAME=default
-  POLICY_NAME=naive-prefix
+  POLICY_NAME=fixed-prefix
   LATENCY_METRICS="LAAL AL AP DAL ATD"
   RUN_COMET=1
   COMET_PYTHON=.comet-venv/bin/python
@@ -52,7 +52,7 @@ max_new_tokens=${MAX_NEW_TOKENS:-128}
 model_config=${MODEL_CONFIG:-${ROOT_PATH}/src/st_backbone/config.yaml}
 inference_prompt=${INFERENCE_PROMPT:-${ROOT_PATH}/src/st_backbone/st_prompt.json}
 exp_root=${EXP_ROOT:-${ROOT_PATH}/exp_results/simuleval_results}
-policy_name=${POLICY_NAME:-naive-prefix}
+policy_name=${POLICY_NAME:-fixed-prefix}
 latency_metrics=(${=LATENCY_METRICS:-LAAL AL AP DAL ATD})
 run_comet=${RUN_COMET:-1}
 comet_python=${COMET_PYTHON:-${ROOT_PATH}/.comet-venv/bin/python}
@@ -128,7 +128,7 @@ PY
 
     cmd=(
         uv run simuleval
-        --agent "${SCRIPT_DIR}/naive_policy.py"
+        --agent "${SCRIPT_DIR}/fixed_policy.py"
         --source "${wav_list}"
         --target "${ref_list}"
         --source-type speech
