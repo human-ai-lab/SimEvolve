@@ -17,7 +17,7 @@ target_language: zh
 model_config: src/st_backbone/config.yaml
 model_config_overrides:
   prompt_path: src/st_backbone/st_prompt.json
-checkpoint: checkpoints/multilingual/rl_stream_comet_mono_rep/best
+checkpoint: checkpoints/multilingual/rl_stream_comet_mono_ngram/best
 simulsense_path: checkpoints/simulsense
 threshold: 1.0
 language_pair_thresholds:
