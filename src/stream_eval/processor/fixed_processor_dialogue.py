@@ -43,6 +43,7 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
         super()._reset_speech_buffer()
         self._uncommitted_num_samples = 0
 
+    @torch.no_grad()
     def process_chunk(self, waveform: np.float32) -> IncrementalOutput:
         if self._model is None or self._device is None:
             raise RuntimeError("SwiftST model is not loaded.")
@@ -60,11 +61,18 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
             > self.max_speech_context_seconds
         ):
             logger.debug(
-                "Resetting SwiftST speech buffer after %.3f seconds of "
-                "speech context.",
+                "Resetting SwiftST dialogue context: "
+                "speech_context_seconds=%.3f, next_chunk_seconds=%.3f, "
+                "max_speech_context_seconds=%.3f, kv_cache_len=%d, "
+                "history_turns=%d, uncommitted_samples=%d.",
                 self._speech_context_seconds,
+                chunk_seconds,
+                self.max_speech_context_seconds,
+                self._current_kv_cache_len(),
+                len(self._history),
+                self._uncommitted_num_samples,
             )
-            self._reset_speech_buffer()
+            self.clear()
 
         if self._stream_state is None:
             self._reset_streaming_state()
