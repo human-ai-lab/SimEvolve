@@ -13,15 +13,15 @@ Example:
 Environment overrides:
   OMNISTEVAL_BIN=OmniSTEval/.venv/bin/omnisteval
   RUN_COMET=1
-  COMET_MODEL=Unbabel/wmt22-comet-da
+  COMET_MODEL=Unbabel/XCOMET-XL
   CHAR_LEVEL=auto
   OFFSET_DELAYS=0
 
-The script evaluates every direct thred_* subdirectory with:
+The script evaluates every direct subdirectory under result_dir with:
   omnisteval longform --hypothesis_format simulstream
 
-Each threshold writes outputs under:
-  <result_dir>/thred_*/omnisteval_longform/
+Each experiment point writes outputs under:
+  <result_dir>/<point>/omnisteval_longform/
 EOF
 }
 
@@ -183,7 +183,7 @@ case "${offset_delays}" in
         ;;
 esac
 
-comet_model=${COMET_MODEL:-Unbabel/wmt22-comet-da}
+comet_model=${COMET_MODEL:-Unbabel/XCOMET-XL}
 metric_args=(--bleu_tokenizer "${bleu_tokenizer}")
 if [[ "${run_comet}" == "1" ]]; then
     metric_args+=(--comet --source_sentences_file "${source_sentences_file}" --comet_model "${comet_model}")
@@ -192,9 +192,10 @@ elif [[ "${run_comet}" != "0" ]]; then
     exit 1
 fi
 
-threshold_dirs=("${result_dir}"/thred_*(N/))
-if (( ${#threshold_dirs[@]} == 0 )); then
-    echo "No threshold directories found under: ${result_dir}" >&2
+point_dirs=("${result_dir}"/*(N/))
+if (( ${#point_dirs[@]} == 0 )); then
+    echo "No experiment point directories found under: ${result_dir}" >&2
+    echo "Expected direct subdirectories containing one non-empty *.jsonl and one *.processor.yaml." >&2
     exit 1
 fi
 
@@ -208,9 +209,9 @@ if [[ "${run_comet}" == "1" ]]; then
     echo "comet_model=${comet_model}"
 fi
 echo
-for threshold_dir in "${threshold_dirs[@]}"; do
-    jsonl_files=("${threshold_dir}"/*.jsonl(N.))
-    yaml_files=("${threshold_dir}"/*.processor.yaml(N.))
+for point_dir in "${point_dirs[@]}"; do
+    jsonl_files=("${point_dir}"/*.jsonl(N.))
+    yaml_files=("${point_dir}"/*.processor.yaml(N.))
 
     nonempty_jsonl_files=()
     local_file=
@@ -221,21 +222,21 @@ for threshold_dir in "${threshold_dirs[@]}"; do
     done
 
     if (( ${#nonempty_jsonl_files[@]} != 1 )); then
-        echo "Expected exactly one non-empty *.jsonl in ${threshold_dir}, found ${#nonempty_jsonl_files[@]}." >&2
+        echo "Expected exactly one non-empty *.jsonl in ${point_dir}, found ${#nonempty_jsonl_files[@]}." >&2
         exit 1
     fi
 
     if (( ${#yaml_files[@]} != 1 )); then
-        echo "Expected exactly one *.processor.yaml in ${threshold_dir}, found ${#yaml_files[@]}." >&2
+        echo "Expected exactly one *.processor.yaml in ${point_dir}, found ${#yaml_files[@]}." >&2
         exit 1
     fi
 
     hypothesis_file=${nonempty_jsonl_files[1]}
     simulstream_config_file=${yaml_files[1]}
-    output_folder=${threshold_dir}/omnisteval_longform
+    output_folder=${point_dir}/omnisteval_longform
 
     echo "------------------------------------------------"
-    echo "threshold=${threshold_dir:t}"
+    echo "point=${point_dir:t}"
     echo "hypothesis_file=${hypothesis_file}"
     echo "simulstream_config_file=${simulstream_config_file}"
     echo "output_folder=${output_folder}"
@@ -253,4 +254,4 @@ for threshold_dir in "${threshold_dirs[@]}"; do
         --output_folder "${output_folder}"
 done
 
-echo "Done. OmniSTEval outputs were written under each thred_*/omnisteval_longform directory."
+echo "Done. OmniSTEval outputs were written under each experiment point's omnisteval_longform directory."

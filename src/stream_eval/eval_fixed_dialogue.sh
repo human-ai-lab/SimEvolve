@@ -10,7 +10,7 @@ Example:
   zsh src/stream_eval/eval_fixed_dialogue.sh en zh 0 stream_eval_acl checkpoints/covost/st_backbone_covost/ws_2.f3820fc3/checkpoints/step_6000
 
 Environment overrides:
-  CHUNK_SIZES="0.5 1.0 2.0 3.0 4.0 5.0"
+  CHUNK_SIZES="1.0 1.5 2.0 3.0 4.0 5.0"
   # Or set CHUNK_SIZE=1.0 to run one chunk size.
   MAX_SPEECH_CONTEXT_SECONDS=30.0
   BEAM_SIZE=4
@@ -43,7 +43,7 @@ if [[ -n "${CHUNK_SIZES:-}" ]]; then
 elif [[ -n "${CHUNK_SIZE:-}" ]]; then
     chunk_sizes=("${CHUNK_SIZE}")
 else
-    chunk_sizes=(0.5 1.0 2.0 3.0 4.0 5.0)
+    chunk_sizes=(1.0 1.5 2.0 3.0 4.0 5.0)
 fi
 max_speech_context_seconds=${MAX_SPEECH_CONTEXT_SECONDS:-30.0}
 beam_size=${BEAM_SIZE:-4}
