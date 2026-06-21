@@ -5,8 +5,9 @@ The script scans result directories like:
 
   exp_results/stream_results/en-zh/<policy>/<setting>/omnisteval_longform/scores.tsv
 
-and plots quality against LongYAAL (CU) and LongYAAL (CA). By default it writes
-separate PDF files for COMET and BLEU under the experiment root.
+and plots quality against LongYAAL and LongLAAL for both CU and CA variants. By
+default it writes separate PDF files for COMET and BLEU under the experiment
+root.
 """
 
 from __future__ import annotations
@@ -30,9 +31,12 @@ DEFAULT_ROOT = Path("exp_results/stream_results/en-zh")
 DEFAULT_OUTPUT_DIR = DEFAULT_ROOT
 SCORES_RELATIVE_PATH = Path("omnisteval_longform/scores.tsv")
 QUALITY_METRICS = ["COMET", "BLEU"]
-LATENCY_METRICS = ["LongYAAL (CU)", "LongYAAL (CA)"]
+LATENCY_METRICS = ["LongYAAL (CU)", "LongYAAL (CA)", "LongLAAL (CU)", "LongLAAL (CA)"]
 
 POLICY_ORDER = [
+    "SFT",
+    "Offline-RL",
+    "Simul-RL",
     "Fixed (Base)",
     "Fixed (Base-RL)",
     "Fixed (SwiftST)",
@@ -41,6 +45,8 @@ POLICY_ORDER = [
 
 SPECIAL_POLICY_COLORS = {
     "Fixed (SwiftST)": "#C95F61",  # deep pastel red
+    "IntrinSST": "#C95F61",  # deep pastel red
+    "Simul-RL": "#C95F61",  # deep pastel red
     "SimulSense (SwiftST)": "#5B8FCB",  # deep pastel blue
     "SimulSense": "#5B8FCB",  # deep pastel blue
 }
@@ -215,16 +221,22 @@ def plot_quality(points: list[ResultPoint], quality: str, latency: str, output_d
 
     output_dir.mkdir(parents=True, exist_ok=True)
     suffix = "ca" if latency.endswith("(CA)") else "cu"
-    output = output_dir / f"en-zh_omnisteval_longform_{quality.lower()}_longyaal_{suffix}.pdf"
+    latency_slug = latency.split()[0].lower()
+    output = output_dir / f"en-zh_omnisteval_longform_{quality.lower()}_{latency_slug}_{suffix}.pdf"
     fig.savefig(output, bbox_inches="tight")
     plt.close(fig)
     return output
 
 
 def latency_label(metric: str) -> str:
+    if metric == "LongLAAL (CA)":
+        return r"StreamLAAL$_{CA}$ (ms)"
+    if metric == "LongLAAL (CU)":
+        return "StreamLAAL (ms)"
     if metric == "LongYAAL (CA)":
         return r"LongYAAL$_{CA}$ (ms)"
     return "LongYAAL (ms)"
+
 
 def add_axis_padding(ax) -> None:
     xmin, xmax = ax.get_xlim()
