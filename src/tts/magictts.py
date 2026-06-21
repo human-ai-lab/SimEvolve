@@ -38,6 +38,8 @@ class MagicTTSBackend:
 
     def warmup(self) -> None:
         self._load_state()
+        self._warmup_text_tokenizer()
+        self._warmup_default_prompts()
 
     def synthesize(
         self,
@@ -125,6 +127,22 @@ class MagicTTSBackend:
             "preprocess_ref_audio_text": preprocess_ref_audio_text,
         }
         return self._state
+
+    def _warmup_text_tokenizer(self) -> None:
+        self._ensure_imports()
+        try:
+            import jieba
+        except ModuleNotFoundError:
+            return
+        list(jieba.cut("初始化文本分词。"))
+
+    def _warmup_default_prompts(self) -> None:
+        for language in ("zh", "en"):
+            try:
+                self._prompt(language, None, None)
+            except Exception:
+                LOGGER.exception("Failed to warm up Magic-TTS default prompt for %s.", language)
+
 
     def _prompt(
         self,
