@@ -145,7 +145,6 @@ PY
         --prompt-path "${inference_prompt}"
         --beam-size "${beam_size}"
         --max-new-tokens "${max_new_tokens}"
-        --use-speech-encoder-kv-cache
     )
 
     if [[ -n "${ckpt_path}" && "${ckpt_path}" != "none" && "${ckpt_path}" != "null" ]]; then
