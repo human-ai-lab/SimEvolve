@@ -909,6 +909,7 @@ class DemoMessageProcessor:
 
     def __init__(self, client_id: int, speech_processor) -> None:
         self.client_buffer = b""
+        self.received_audio_seconds = 0.0
         self.processed_audio_seconds = 0.0
         self.sample_rate = SAMPLE_RATE
         self.client_id = client_id
@@ -923,6 +924,18 @@ class DemoMessageProcessor:
         self.last_vad_speech_start = False
         self.last_text_send_metric: dict | None = None
         self.text_message_sequence = 0
+        self.last_input_pace_metric_wall_time: float | None = None
+        self.input_pace_metric_interval = float(
+            getattr(speech_processor.config, "input_pace_metric_interval", 1.0)
+        )
+
+    def record_audio_received(self, speech_data: bytes, queue_size: int) -> None:
+        if self.first_audio_wall_time is None and speech_data:
+            self.first_audio_wall_time = time.time()
+            self._log_latency_checkpoint("first_audio_received")
+        if speech_data:
+            self.received_audio_seconds += len(speech_data) / 2 / self.sample_rate
+        self._log_input_pace(queue_size)
 
     def process_speech(self, speech_data: bytes) -> IncrementalOutput | None:
         if self.first_audio_wall_time is None and speech_data:
@@ -982,12 +995,14 @@ class DemoMessageProcessor:
     def clear(self) -> None:
         self.speech_processor.clear()
         self.client_buffer = b""
+        self.received_audio_seconds = 0.0
         self.processed_audio_seconds = 0.0
         self.sample_rate = SAMPLE_RATE
         self.first_audio_wall_time = None
         self.first_vad_speech_start_wall_time = None
         self.first_processor_call_wall_time = None
         self.first_non_empty_output_wall_time = None
+        self.last_input_pace_metric_wall_time = None
         self.last_vad_speech_start = False
         self.last_text_send_metric = None
         self.text_message_sequence = 0
@@ -1085,6 +1100,32 @@ class DemoMessageProcessor:
                 "timestamp": time.time(),
             }
             METRICS_LOGGER.info(json.dumps({"simulst_output": payload}, ensure_ascii=False))
+
+    def _log_input_pace(self, queue_size: int) -> None:
+        if self.first_audio_wall_time is None:
+            return
+        now = time.time()
+        if (
+            self.last_input_pace_metric_wall_time is not None
+            and now - self.last_input_pace_metric_wall_time < self.input_pace_metric_interval
+        ):
+            return
+        self.last_input_pace_metric_wall_time = now
+        wall_elapsed = now - self.first_audio_wall_time
+        client_buffer_seconds = len(self.client_buffer) / 2 / self.sample_rate
+        payload = {
+            "id": self.client_id,
+            "wall_elapsed": wall_elapsed,
+            "received_audio_seconds": self.received_audio_seconds,
+            "processed_audio_seconds": self.processed_audio_seconds,
+            "received_minus_wall": self.received_audio_seconds - wall_elapsed,
+            "processed_minus_wall": self.processed_audio_seconds - wall_elapsed,
+            "received_minus_processed": self.received_audio_seconds - self.processed_audio_seconds,
+            "audio_queue_size": queue_size,
+            "client_buffer_seconds": client_buffer_seconds,
+            "timestamp": now,
+        }
+        METRICS_LOGGER.info(json.dumps({"input_pace": payload}, ensure_ascii=False))
 
     def _log_latency_from_output(self, output: IncrementalOutput | None) -> None:
         if output is None:
@@ -1399,6 +1440,7 @@ async def websocket_handler(
                 async for message in websocket:
                     if isinstance(message, bytes):
                         audio_queue.put_nowait({"data": message})
+                        message_processor.record_audio_received(message, audio_queue.qsize())
                     else:
                         await handle_text_message(
                             websocket,
@@ -1533,6 +1575,15 @@ async def handle_text_message(
         return
 
     if data.get("frontend_metrics"):
+        metrics = data.get("frontend_metrics")
+        if isinstance(metrics, list):
+            for item in metrics:
+                if isinstance(item, dict):
+                    payload = {"id": message_processor.client_id, **item}
+                    METRICS_LOGGER.info(json.dumps({"frontend": payload}, ensure_ascii=False))
+        elif isinstance(metrics, dict):
+            payload = {"id": message_processor.client_id, **metrics}
+            METRICS_LOGGER.info(json.dumps({"frontend": payload}, ensure_ascii=False))
         return
 
     message_processor.process_metadata(data)

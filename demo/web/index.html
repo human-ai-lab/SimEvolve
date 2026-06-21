@@ -176,8 +176,11 @@
         const streamSessionId = newSessionId();
         const ttsSessionId = enableTts ? streamSessionId : "";
         const wsUrl = websocketUrl(config);
+        const webui = config.webui || {};
         speechAudioQueue.reset();
-        client = new SimulStreamClient(wsUrl);
+        client = new SimulStreamClient(wsUrl, {
+          batchAudio100ms: Boolean(webui.batch_audio_100ms ?? config.batch_audio_100ms),
+        });
         client.sendFrontendMetric({
           event: "recording_start_requested",
           enable_tts: enableTts,

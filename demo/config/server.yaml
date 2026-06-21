@@ -13,6 +13,8 @@ metrics:
 
 webui:
   model_name: Real-time S2ST
+  # Batch browser microphone audio into ~100 ms WebSocket packets to reduce small-packet queuing over high-latency links.
+  batch_audio_100ms: true
   ws_hostname: localhost
   ws_port: 8080
   audio_ws_port: 8081
