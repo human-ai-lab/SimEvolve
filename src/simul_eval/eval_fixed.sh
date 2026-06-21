@@ -45,8 +45,8 @@ ckpt_path=${5:-${CKPT_PATH:-}}
 exp_name=${6:-${EXP_NAME:-default}}
 
 # Set one or more chunk sizes here. Values are seconds.
-chunk_sizes=(1.0 2.0 3.0 4.0 5.0)
-# chunk_sizes=(120)
+# chunk_sizes=(1.0 2.0 3.0 4.0 5.0)
+chunk_sizes=(120)
 beam_size=${BEAM_SIZE:-4}
 max_new_tokens=${MAX_NEW_TOKENS:-128}
 model_config=${MODEL_CONFIG:-${ROOT_PATH}/src/st_backbone/config.yaml}
