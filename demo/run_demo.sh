@@ -38,7 +38,7 @@ SPEECH_PROCESSOR_CONFIG=${SPEECH_PROCESSOR_CONFIG:-demo/config/processor_vad.yam
 device_arg=${1:-${DEVICE:-}}
 tts_enabled_arg=${2:-${TTS_ENABLED:-}}
 decode_mode_arg=${3:-${DECODE_MODE:-}}
-beam_size=${BEAM_SIZE:-1}
+beam_size=${BEAM_SIZE:-4}
 if [[ -z "${3:-}" && -n "${tts_enabled_arg}" ]]; then
     case "${tts_enabled_arg:l}" in
         current|default|config|sample|beam|beam_search)

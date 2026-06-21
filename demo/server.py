@@ -755,7 +755,6 @@ class ClientTTSCoordinator:
             self.pending_tts_text += text
             return
         self.tts_runtime.text_queue.put(text)
-        self._log_tts_event("queued", text)
 
     async def _ensure_tts_worker_if_ready(self) -> None:
         if not self.enabled or not self.prompt_ready.is_set() or not self._has_active_prompt():
@@ -798,26 +797,14 @@ class ClientTTSCoordinator:
                 if not isinstance(item, dict):
                     continue
                 if item.get("type") == "error":
-                    error = str(item.get("error", "unknown TTS worker error"))
-                    self._log_tts_event("error", "", error=error)
+                    LOGGER.warning("TTS worker error: %s", item.get("error", "unknown TTS worker error"))
                     continue
                 if item.get("type") == "stream_end":
-                    self._log_tts_event(
-                        "stream_end",
-                        str(item.get("text", "")),
-                        tts_stream_id=item.get("tts_stream_id"),
-                    )
                     continue
                 if item.get("type") == "audio" and item.get("wav_bytes"):
                     wav_bytes = bytes(item.get("wav_bytes") or b"")
-                    sent = False
                     if self.audio_registry is not None:
-                        sent = await self.audio_registry.send_audio(self.tts_session_id, wav_bytes)
-                    self._log_tts_event(
-                        "audio_sent" if sent else "audio_unavailable",
-                        str(item.get("text", "")),
-                        audio_bytes=len(wav_bytes),
-                    )
+                        await self.audio_registry.send_audio(self.tts_session_id, wav_bytes)
         except websockets.exceptions.ConnectionClosed:
             return
 
@@ -837,20 +824,6 @@ class ClientTTSCoordinator:
         payload["active_prompt_text"] = self._active_prompt_text()
         payload["speaker"] = self.speaker_id
         return payload
-
-    def _log_tts_event(self, event: str, text: str, **extra) -> None:
-        payload = {
-            "id": self.client_id,
-            "event": event,
-            "target_lang": self.target_lang,
-            "text_chars": len(text),
-            "text_preview": text[:80],
-            "stream": bool(getattr(self.tts_config, "stream", False)),
-            "speaker": self.speaker_id,
-            "timestamp": time.time(),
-        }
-        payload.update({key: value for key, value in extra.items() if value is not None})
-        METRICS_LOGGER.info(json.dumps({"tts": payload}, ensure_ascii=False))
 
     def _configured_speakers(self) -> dict[str, SimpleNamespace]:
         speakers: dict[str, SimpleNamespace] = {}
@@ -963,11 +936,9 @@ class DemoMessageProcessor:
         while len(self.client_buffer) >= step_bytes:
             step_data = self.client_buffer[:step_bytes]
             self.client_buffer = self.client_buffer[step_bytes:]
-            start_time = time.time()
             output = self._run_speech_processor(step_data)
-            end_time = time.time()
             self.processed_audio_seconds += self.audio_step_size
-            self._log_metrics(output, end_time - start_time)
+            self._log_simulst_outputs(output)
             self._log_latency_from_output(output)
             if getattr(output, "vad_speech_start", False):
                 self.last_vad_speech_start = True
@@ -987,26 +958,23 @@ class DemoMessageProcessor:
         if "source_lang" in metadata:
             self.speech_processor.set_source_language(metadata["source_lang"])
             LOGGER.debug("Client %s source language set to %s", self.client_id, metadata["source_lang"])
-        if "metrics_metadata" in metadata:
-            METRICS_LOGGER.info(json.dumps({"id": self.client_id, "metadata": metadata["metrics_metadata"]}))
 
     def end_of_stream(self) -> IncrementalOutput | None:
         outputs: list[IncrementalOutput] = []
-        start_time = time.time()
         if self.client_buffer:
             output = self._run_speech_processor(self.client_buffer)
             self.processed_audio_seconds += len(self.client_buffer) / 2 / self.sample_rate
             self.client_buffer = b""
+            self._log_simulst_outputs(output, end_of_stream=True)
             self._log_latency_from_output(output)
             if self._has_client_output(output):
                 outputs.append(output)
 
         output = self.speech_processor.end_of_stream()
+        self._log_simulst_outputs(output, end_of_stream=True)
         self._log_latency_from_output(output)
         if self._has_client_output(output):
             outputs.append(output)
-        end_time = time.time()
-        self._log_metrics(output, end_time - start_time)
         merged = self._merge_outputs(outputs) if outputs else None
         self.clear()
         return merged
@@ -1067,22 +1035,56 @@ class DemoMessageProcessor:
         METRICS_LOGGER.info(json.dumps({"text_sent": self.last_text_send_metric}, ensure_ascii=False))
         return json.dumps(payload, ensure_ascii=False)
 
-    def log_text_send_complete(self) -> None:
-        if self.last_text_send_metric is None:
-            return
-        send_after_perf_ms = time.perf_counter() * 1000
-        send_after_wall_time_ms = int(time.time() * 1000)
-        payload = dict(self.last_text_send_metric)
-        payload["server_send_after_wall_time_ms"] = send_after_wall_time_ms
-        payload["server_send_after_perf_ms"] = send_after_perf_ms
-        payload["send_await_ms"] = send_after_perf_ms - float(payload["server_send_perf_ms"])
-        METRICS_LOGGER.info(json.dumps({"text_send_complete": payload}, ensure_ascii=False))
-
     def _merge_outputs(self, outputs: list[IncrementalOutput]) -> IncrementalOutput:
         merged = merge_incremental_outputs(outputs, self.speech_processor.tokens_to_string)
         if any(getattr(output, "segment_end", False) for output in outputs):
             merged.segment_end = True
         return merged
+
+    def _log_simulst_outputs(
+        self,
+        output: IncrementalOutput | None,
+        *,
+        end_of_stream: bool = False,
+    ) -> None:
+        if output is None or not getattr(output, "processor_called", False):
+            return
+
+        entries = getattr(output, "simulst_outputs", None)
+        if not entries:
+            entries = [{
+                "call_index": None,
+                "chunk_seconds": None,
+                "computation_time": None,
+                "flush": False,
+                "new_tokens": output.new_tokens,
+                "new_text": output.new_string or "",
+                "deleted_tokens": output.deleted_tokens,
+                "deleted_text": output.deleted_string or "",
+            }]
+
+        for entry in entries:
+            new_text = str(entry.get("new_text", "") or "")
+            deleted_text = str(entry.get("deleted_text", "") or "")
+            payload = {
+                "id": self.client_id,
+                "call_index": entry.get("call_index"),
+                "processed_audio_seconds": self.processed_audio_seconds,
+                "chunk_seconds": entry.get("chunk_seconds"),
+                "computation_time": entry.get("computation_time"),
+                "flush": bool(entry.get("flush", False)),
+                "end_of_stream": end_of_stream,
+                "segment_end": bool(getattr(output, "segment_end", False)),
+                "new_text": new_text,
+                "new_chars": len(new_text),
+                "new_tokens": entry.get("new_tokens", []),
+                "deleted_text": deleted_text,
+                "deleted_chars": len(deleted_text),
+                "deleted_tokens": entry.get("deleted_tokens", []),
+                "empty": not new_text and not deleted_text,
+                "timestamp": time.time(),
+            }
+            METRICS_LOGGER.info(json.dumps({"simulst_output": payload}, ensure_ascii=False))
 
     def _log_latency_from_output(self, output: IncrementalOutput | None) -> None:
         if output is None:
@@ -1113,16 +1115,6 @@ class DemoMessageProcessor:
         }
         LOGGER.info("Latency checkpoint: %s", json.dumps(payload, ensure_ascii=False))
         METRICS_LOGGER.info(json.dumps({"latency_checkpoint": payload}))
-
-    def _log_metrics(self, output: IncrementalOutput, computation_time: float) -> None:
-        METRICS_LOGGER.info(json.dumps({
-            "id": self.client_id,
-            "total_audio_processed": self.processed_audio_seconds,
-            "audio_step_size": self.audio_step_size,
-            "computation_time": computation_time,
-            "generated_tokens": output.new_tokens,
-            "deleted_tokens": output.deleted_tokens,
-        }))
 
     @staticmethod
     def _has_client_output(output: IncrementalOutput | None) -> bool:
@@ -1316,7 +1308,6 @@ async def send_incremental_output(
 ) -> None:
     async with send_lock:
         await websocket.send(message_processor.output_to_json(output))
-        message_processor.log_text_send_complete()
 
 
 async def audio_processing_loop(
@@ -1336,16 +1327,6 @@ async def audio_processing_loop(
                 if audio_item is None:
                     return
                 speech_data = bytes(audio_item.get("data", b""))
-                enqueue_perf_ms = float(audio_item.get("enqueue_perf_ms", 0.0) or 0.0)
-                queue_wait_ms = (time.perf_counter() * 1000) - enqueue_perf_ms if enqueue_perf_ms else None
-                METRICS_LOGGER.info(json.dumps({"audio_queue": {
-                    "id": message_processor.client_id,
-                    "event": "dequeued",
-                    "queue_size": audio_queue.qsize(),
-                    "queue_wait_ms": queue_wait_ms,
-                    "audio_bytes": len(speech_data),
-                    "timestamp": time.time(),
-                }}, ensure_ascii=False))
                 async with processor_lock:
                     incremental_output = await loop.run_in_executor(
                         None,
@@ -1417,18 +1398,7 @@ async def websocket_handler(
             try:
                 async for message in websocket:
                     if isinstance(message, bytes):
-                        audio_queue.put_nowait({
-                            "data": message,
-                            "enqueue_perf_ms": time.perf_counter() * 1000,
-                            "enqueue_wall_time_ms": int(time.time() * 1000),
-                        })
-                        METRICS_LOGGER.info(json.dumps({"audio_queue": {
-                            "id": client_id,
-                            "event": "enqueued",
-                            "queue_size": audio_queue.qsize(),
-                            "audio_bytes": len(message),
-                            "timestamp": time.time(),
-                        }}, ensure_ascii=False))
+                        audio_queue.put_nowait({"data": message})
                     else:
                         await handle_text_message(
                             websocket,
@@ -1472,16 +1442,6 @@ async def handle_client_ping(
     server_receive_wall_time_ms = int(time.time() * 1000)
     server_receive_perf_ms = time.perf_counter() * 1000
     ping_id = ping.get("ping_id")
-    payload = {
-        "id": message_processor.client_id,
-        "event": "client_ping_received",
-        "ping_id": ping_id,
-        "client_send_wall_time_ms": ping.get("client_send_wall_time_ms"),
-        "client_send_perf_ms": ping.get("client_send_perf_ms"),
-        "server_receive_wall_time_ms": server_receive_wall_time_ms,
-        "server_receive_perf_ms": server_receive_perf_ms,
-    }
-    METRICS_LOGGER.info(json.dumps({"network": payload}, ensure_ascii=False))
     server_send_wall_time_ms = int(time.time() * 1000)
     server_send_perf_ms = time.perf_counter() * 1000
     async with send_lock:
@@ -1520,11 +1480,6 @@ async def handle_text_message(
 
     if data.get("abort_stream"):
         audio_active.clear()
-        METRICS_LOGGER.info(json.dumps({"frontend": {
-            "id": message_processor.client_id,
-            "event": "abort_stream_requested",
-            "timestamp": time.time(),
-        }}, ensure_ascii=False))
         if audio_queue is not None:
             while True:
                 try:
@@ -1539,11 +1494,6 @@ async def handle_text_message(
         await tts_coordinator.clear()
         async with send_lock:
             await websocket.send(json.dumps({"stream_aborted": True}, ensure_ascii=False))
-        METRICS_LOGGER.info(json.dumps({"frontend": {
-            "id": message_processor.client_id,
-            "event": "stream_aborted",
-            "timestamp": time.time(),
-        }}, ensure_ascii=False))
         return
 
     if data.get("end_of_stream"):
@@ -1583,15 +1533,6 @@ async def handle_text_message(
         return
 
     if data.get("frontend_metrics"):
-        metrics = data.get("frontend_metrics")
-        if isinstance(metrics, list):
-            for item in metrics:
-                if isinstance(item, dict):
-                    payload = {"id": message_processor.client_id, **item}
-                    METRICS_LOGGER.info(json.dumps({"frontend": payload}, ensure_ascii=False))
-        elif isinstance(metrics, dict):
-            payload = {"id": message_processor.client_id, **metrics}
-            METRICS_LOGGER.info(json.dumps({"frontend": payload}, ensure_ascii=False))
         return
 
     message_processor.process_metadata(data)

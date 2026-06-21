@@ -21,6 +21,8 @@ vad_min_silence_duration_ms: 200
 vad_clear_silence_seconds: 10.0
 vad_speech_pad_ms: 30
 vad_window_size_samples: 512
+# Defer short VAD tail chunks and merge them into the next speech segment.
+vad_min_flush_chunk_seconds: 0.5
 
 tts:
   common:
@@ -57,10 +59,10 @@ tts:
 
 decode:
   max_new_tokens: 32
-  do_sample: false
+  do_sample: False
   beam_num: 1
   # demo/run_demo.sh can override decode at startup with decode_mode=sample or decode_mode=beam.
-  temperature: 0.0
+  temperature: 0.6
   top_p: null
   top_k: null
   repetition_penalty: 1.2

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 from typing import ClassVar
 
@@ -71,6 +72,8 @@ class FixedDialogueVADProcessor(SpeechProcessor):
             else 0
         )
         self.speech_chunk_samples = int(round(self.speech_chunk_size * SAMPLE_RATE))
+        min_flush_seconds = float(getattr(self.config, "vad_min_flush_chunk_seconds", 0.5))
+        self.min_flush_chunk_samples = max(0, int(round(min_flush_seconds * SAMPLE_RATE)))
         self.residual_audio: np.ndarray | None = None
         self.previous_audio_chunk: np.ndarray | None = None
         self.speech_buffer: np.ndarray | None = None
@@ -78,6 +81,8 @@ class FixedDialogueVADProcessor(SpeechProcessor):
         self.in_speech = False
         self._silent_samples_since_speech = 0
         self._silence_auto_cleared = False
+        self._simulst_call_sequence = 0
+        self.deferred_flush_audio: np.ndarray | None = None
 
     def clear(self) -> None:
         super().clear()
@@ -128,8 +133,11 @@ class FixedDialogueVADProcessor(SpeechProcessor):
         if self.residual_audio is not None and self.in_speech:
             self._append_to_speech_buffer(self.residual_audio)
         self.residual_audio = None
+        if self.deferred_flush_audio is not None:
+            self._prepend_to_speech_buffer(self.deferred_flush_audio)
+            self.deferred_flush_audio = None
 
-        outputs.extend(self._flush_current_speech_segment())
+        outputs.extend(self._flush_current_speech_segment(force=True))
         self._clear_vad_segment_state(reset_previous_audio=False)
         return self._merge_outputs(outputs)
 
@@ -192,7 +200,11 @@ class FixedDialogueVADProcessor(SpeechProcessor):
 
         start_offset = self.audio_cursor_position - len(previous)
         chunk_start_position = max(0, absolute_start - start_offset)
-        self.speech_buffer = np.concatenate((previous, chunk))[chunk_start_position:]
+        current = np.concatenate((previous, chunk))[chunk_start_position:]
+        if self.deferred_flush_audio is not None:
+            current = np.concatenate((self.deferred_flush_audio, current))
+            self.deferred_flush_audio = None
+        self.speech_buffer = current
 
     def _end_speech(self, chunk: np.ndarray, absolute_end: int) -> list[IncrementalOutput]:
         if not self.in_speech:
@@ -206,10 +218,10 @@ class FixedDialogueVADProcessor(SpeechProcessor):
             if self.speech_buffer is not None:
                 self.speech_buffer = self.speech_buffer[:chunk_end_position]
 
-        outputs = self._flush_current_speech_segment()
-        outputs.append(self._segment_end_output())
+        outputs = self._flush_current_speech_segment(force=False)
         self.in_speech = False
-        self.speech_buffer = None
+        if outputs or self.deferred_flush_audio is None:
+            outputs.append(self._segment_end_output())
         self._reset_vad_silence_counter()
         return outputs
 
@@ -219,16 +231,33 @@ class FixedDialogueVADProcessor(SpeechProcessor):
             speech_chunk = self.speech_buffer[: self.speech_chunk_samples]
             remaining = self.speech_buffer[self.speech_chunk_samples :]
             self.speech_buffer = remaining if len(remaining) > 0 else None
+            start_time = time.time()
+            output = self.speech_processor.process_chunk(speech_chunk)
+            computation_time = time.time() - start_time
             outputs.append(self._mark_processor_called(
-                self.speech_processor.process_chunk(speech_chunk)
+                output,
+                chunk_samples=len(speech_chunk),
+                flush=False,
+                computation_time=computation_time,
             ))
         return outputs
 
-    def _flush_current_speech_segment(self) -> list[IncrementalOutput]:
+    def _flush_current_speech_segment(self, *, force: bool = False) -> list[IncrementalOutput]:
         outputs: list[IncrementalOutput] = []
         if self.speech_buffer is not None and len(self.speech_buffer) > 0:
+            chunk_samples = len(self.speech_buffer)
+            if not force and 0 < chunk_samples < self.min_flush_chunk_samples:
+                self._defer_flush_audio(self.speech_buffer)
+                self.speech_buffer = None
+                return outputs
+            start_time = time.time()
+            output = self.speech_processor.process_chunk(self.speech_buffer)
+            computation_time = time.time() - start_time
             outputs.append(self._mark_processor_called(
-                self.speech_processor.process_chunk(self.speech_buffer)
+                output,
+                chunk_samples=chunk_samples,
+                flush=True,
+                computation_time=computation_time,
             ))
             self.speech_buffer = None
         outputs.append(self.speech_processor.end_of_stream())
@@ -246,9 +275,20 @@ class FixedDialogueVADProcessor(SpeechProcessor):
         output.segment_end = True
         return output
 
-    @staticmethod
-    def _mark_processor_called(output: IncrementalOutput) -> IncrementalOutput:
+    def _mark_processor_called(
+        self,
+        output: IncrementalOutput,
+        *,
+        chunk_samples: int,
+        flush: bool,
+        computation_time: float,
+    ) -> IncrementalOutput:
+        self._simulst_call_sequence += 1
         output.processor_called = True
+        output.simulst_call_index = self._simulst_call_sequence
+        output.simulst_chunk_seconds = chunk_samples / SAMPLE_RATE
+        output.simulst_flush = flush
+        output.simulst_computation_time = computation_time
         return output
 
     def _append_to_speech_buffer(self, audio_chunk: np.ndarray) -> None:
@@ -256,6 +296,18 @@ class FixedDialogueVADProcessor(SpeechProcessor):
             self.speech_buffer = audio_chunk
         else:
             self.speech_buffer = np.concatenate((self.speech_buffer, audio_chunk))
+
+    def _prepend_to_speech_buffer(self, audio_chunk: np.ndarray) -> None:
+        if self.speech_buffer is None:
+            self.speech_buffer = audio_chunk
+        else:
+            self.speech_buffer = np.concatenate((audio_chunk, self.speech_buffer))
+
+    def _defer_flush_audio(self, audio_chunk: np.ndarray) -> None:
+        if self.deferred_flush_audio is None:
+            self.deferred_flush_audio = audio_chunk
+        else:
+            self.deferred_flush_audio = np.concatenate((self.deferred_flush_audio, audio_chunk))
 
     def _handle_vad_silence(self, num_samples: int) -> None:
         if self.vad_clear_silence_samples <= 0 or self._silence_auto_cleared:
@@ -277,17 +329,35 @@ class FixedDialogueVADProcessor(SpeechProcessor):
         if reset_previous_audio:
             self.previous_audio_chunk = None
         self.speech_buffer = None
+        self.deferred_flush_audio = None
         self.audio_cursor_position = 0
         self.in_speech = False
         self._silent_samples_since_speech = 0
         self._silence_auto_cleared = False
+        self._simulst_call_sequence = 0
 
     def _merge_outputs(self, outputs: list[IncrementalOutput]) -> IncrementalOutput:
         merged = merge_incremental_outputs(outputs, self.tokens_to_string)
         if any(getattr(output, "vad_speech_start", False) for output in outputs):
             merged.vad_speech_start = True
-        if any(getattr(output, "processor_called", False) for output in outputs):
+        processor_outputs = [
+            output for output in outputs if getattr(output, "processor_called", False)
+        ]
+        if processor_outputs:
             merged.processor_called = True
+            merged.simulst_outputs = [
+                {
+                    "call_index": getattr(output, "simulst_call_index", None),
+                    "chunk_seconds": getattr(output, "simulst_chunk_seconds", None),
+                    "computation_time": getattr(output, "simulst_computation_time", None),
+                    "flush": bool(getattr(output, "simulst_flush", False)),
+                    "new_tokens": output.new_tokens,
+                    "new_text": output.new_string or "",
+                    "deleted_tokens": output.deleted_tokens,
+                    "deleted_text": output.deleted_string or "",
+                }
+                for output in processor_outputs
+            ]
         if any(getattr(output, "segment_end", False) for output in outputs):
             merged.segment_end = True
         return merged
