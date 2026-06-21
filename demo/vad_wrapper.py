@@ -17,8 +17,8 @@ from simulstream.server.speech_processors.incremental_output import (
 )
 
 
-class SimulSenseVADProcessor(SpeechProcessor):
-    """Silero VAD wrapper for the SwiftST SimulSense streaming processor."""
+class FixedDialogueVADProcessor(SpeechProcessor):
+    """Silero VAD wrapper for the SwiftST fixed dialogue streaming processor."""
 
     vad_model: ClassVar[object | None] = None
 
@@ -27,7 +27,7 @@ class SimulSenseVADProcessor(SpeechProcessor):
         class_name = getattr(
             config,
             "base_speech_processor_class",
-            "stream_eval.processor.simulsense_processor.SimulSenseChunkProcessor",
+            "stream_eval.processor.fixed_processor_dialogue.SwiftSTChunkProcessor",
         )
         return speech_processor_class_load(class_name)
 
@@ -291,3 +291,6 @@ class SimulSenseVADProcessor(SpeechProcessor):
         if any(getattr(output, "segment_end", False) for output in outputs):
             merged.segment_end = True
         return merged
+
+
+SimulSenseVADProcessor = FixedDialogueVADProcessor

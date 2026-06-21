@@ -1,1 +1,1 @@
-"""Standalone SwiftST SimulSense demo server."""
+"""Standalone SwiftST fixed-dialogue demo server."""
