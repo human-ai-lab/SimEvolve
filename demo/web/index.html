@@ -172,8 +172,18 @@
         }
 
         const config = await configLoader;
+        const enableTts = ttsAvailable && generateSpeechToggle.checked;
+        const streamSessionId = newSessionId();
+        const ttsSessionId = enableTts ? streamSessionId : "";
         const wsUrl = websocketUrl(config);
+        speechAudioQueue.reset();
         client = new SimulStreamClient(wsUrl);
+        client.sendFrontendMetric({
+          event: "recording_start_requested",
+          enable_tts: enableTts,
+          stream_session_id: streamSessionId,
+          tts_session_id: ttsSessionId,
+        });
 
         client.onopen = () => updateStatus("Recording", "live");
         client.onerror = () => {
@@ -186,13 +196,26 @@
         };
         client.onservermessage = handleServerMessage;
 
-        speechAudioQueue.reset();
-
         await client.start(
           tgtLanguageSelect.value,
           srcLanguageSelect.value,
-          ttsAvailable && generateSpeechToggle.checked,
+          enableTts,
           selectedTtsSpeaker(),
+          ttsSessionId,
+          (audioContext) => {
+            if (enableTts) {
+              window.setTimeout(() => {
+                speechAudioQueue.connect(audioWebsocketUrl(config), ttsSessionId, audioContext).catch((error) => {
+                  console.warn("TTS audio setup failed:", error);
+                  speechAudioQueue.reset();
+                  reportFrontendMetric({
+                    event: "tts_audio_setup_error",
+                    error: String(error),
+                  });
+                });
+              }, 0);
+            }
+          },
         );
 
         setupVisualizer(client.stream, client.audioContext);
@@ -201,25 +224,38 @@
       } catch (error) {
         console.error(error);
         updateStatus("Microphone error", "error");
+        if (client) {
+          client.shutdown();
+          client = null;
+        }
+        speechAudioQueue.reset();
         setRecordingControls(false);
       }
     });
 
     stopBtn.addEventListener("click", async () => {
+      reportFrontendMetric({ event: "recording_stop_requested" });
       textAnimator.clearQueue();
 
       if (client) {
         await client.stop();
+        client.closeSocket();
+        client = null;
       }
 
+      speechAudioQueue.reset();
+      textAnimator.reset();
       cancelAnimationFrame(animationId);
+      analyser = null;
+      visualLevels = [];
       ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
 
-      updateStatus("Finalizing", "idle");
+      updateStatus("Stopped", "idle");
       setRecordingControls(false);
     });
 
     clearBtn.addEventListener("click", () => {
+      reportFrontendMetric({ event: "context_clear_requested" });
       textAnimator.reset();
       speechAudioQueue.reset();
 
@@ -237,6 +273,11 @@
       if (message.server_busy) {
         updateStatus("Server busy", "error");
         shutdownClient();
+        return;
+      }
+
+      if (message.stream_aborted) {
+        updateStatus("Stopped", "idle");
         return;
       }
 
@@ -271,17 +312,31 @@
       }
 
       const deleted = message.deleted || "";
+      const added = message.new || "";
       if (deleted.length > 0) {
         textAnimator.deleteText(deleted);
       }
 
-      if (message.new) {
-        textAnimator.enqueue(message.new);
+      if (added) {
+        textAnimator.enqueue(added, textMetricContext(message));
       }
 
       if (message.segment_end) {
         textAnimator.requestBreak();
       }
+    }
+
+    function textMetricContext(message) {
+      return {
+        text_message_id: message.text_message_id || null,
+        server_send_wall_time_ms: message.server_send_wall_time_ms || null,
+        server_send_perf_ms: message.server_send_perf_ms || null,
+        browser_receive_wall_time_ms: message.browser_receive_wall_time_ms || null,
+        browser_receive_perf_ms: message.browser_receive_perf_ms || null,
+        processed_audio_seconds: message.processed_audio_seconds ?? null,
+        new_chars: (message.new || "").length,
+        segment_end: Boolean(message.segment_end),
+      };
     }
 
     function setupVisualizer(stream, audioContext) {
@@ -488,6 +543,12 @@
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     }
 
+    function reportFrontendMetric(metric) {
+      if (client && typeof client.sendFrontendMetric === "function") {
+        client.sendFrontendMetric(metric);
+      }
+    }
+
     function websocketUrl(config) {
       const webui = config.webui || {};
       const secure = webui.secure ?? config.secure;
@@ -495,6 +556,23 @@
       const host = webui.ws_hostname || config.ws_hostname || config.hostname || window.location.hostname;
       const port = webui.ws_port || config.ws_port || config.port || 8080;
       return `${protocol}://${host}:${port}`;
+    }
+
+    function audioWebsocketUrl(config) {
+      const webui = config.webui || {};
+      const secure = webui.secure ?? config.secure;
+      const protocol = secure ? "wss" : "ws";
+      const host = webui.audio_ws_hostname || config.audio_ws_hostname || webui.ws_hostname || config.ws_hostname || config.hostname || window.location.hostname;
+      const textPort = Number(webui.ws_port || config.ws_port || config.port || 8080);
+      const port = webui.audio_ws_port || config.audio_ws_port || (textPort + 1);
+      return `${protocol}://${host}:${port}`;
+    }
+
+    function newSessionId() {
+      if (window.crypto && typeof window.crypto.randomUUID === "function") {
+        return window.crypto.randomUUID();
+      }
+      return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     }
 
     function fillVoices(ttsCommon, ttsConfig) {
@@ -569,13 +647,34 @@
         this.queue = [];
         this.timer = null;
         this.translationUpdateCount = 0;
+        this.rendering = false;
+        this.renderedSinceLastMetric = 0;
+        this.lastRenderMetricTime = 0;
         this.segmenter = typeof Intl !== "undefined" && Intl.Segmenter
           ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
           : null;
       }
 
-      enqueue(text) {
-        this.queue.push(...this.splitText(text));
+      enqueue(text, metricContext = {}) {
+        const beforeLength = this.queue.length;
+        const parts = this.splitText(text);
+        parts.forEach((part, index) => {
+          this.queue.push({
+            text: part,
+            metricContext,
+            isFirstVisibleForMessage: index === 0,
+          });
+        });
+        reportFrontendMetric({
+          event: "text_enqueued",
+          text_message_id: metricContext.text_message_id || null,
+          chars: text.length,
+          queue_before: beforeLength,
+          queue_after: this.queue.length,
+          server_send_wall_time_ms: metricContext.server_send_wall_time_ms || null,
+          browser_receive_wall_time_ms: metricContext.browser_receive_wall_time_ms || null,
+          server_to_enqueue_wall_ms: metricContext.server_send_wall_time_ms ? Date.now() - metricContext.server_send_wall_time_ms : null,
+        });
         this.translationUpdateCount += 1;
         if (this.translationUpdateCount > 3) {
           this.requestBreak();
@@ -602,7 +701,7 @@
       }
 
       requestBreak() {
-        const pendingText = this.queue.join("");
+        const pendingText = this.queue.map((item) => typeof item === "string" ? item : item.text).join("");
         const currentText = this.element.textContent;
 
         if (currentText.endsWith("\n\n") || pendingText.endsWith("\n\n")) {
@@ -610,7 +709,7 @@
           return;
         }
 
-        this.queue.push("\n", "\n");
+        this.queue.push({ text: "\n" }, { text: "\n" });
         this.translationUpdateCount = 0;
         this.start();
       }
@@ -632,22 +731,81 @@
 
       start() {
         if (this.timer) return;
+        if (!this.rendering && this.queue.length > 0) {
+          this.rendering = true;
+          this.renderedSinceLastMetric = 0;
+          this.lastRenderMetricTime = performance.now();
+          reportFrontendMetric({
+            event: "text_render_start",
+            queue_length: this.queue.length,
+          });
+        }
         this.tick();
       }
 
       tick() {
         if (this.queue.length === 0) {
           this.timer = null;
+          if (this.rendering) {
+            this.rendering = false;
+            reportFrontendMetric({
+              event: "text_render_drain",
+              rendered_since_last_metric: this.renderedSinceLastMetric,
+              visible_chars: this.element.textContent.length,
+            });
+            this.renderedSinceLastMetric = 0;
+          }
           return;
         }
 
-        const next = this.queue.shift();
+        const nextItem = this.queue.shift();
+        const next = typeof nextItem === "string" ? nextItem : nextItem.text;
         this.element.textContent += next;
+        this.renderedSinceLastMetric += 1;
+        this.reportFirstVisible(nextItem);
         this.updateSentenceBreaks(next);
         this.element.scrollTop = this.element.scrollHeight;
 
+        const now = performance.now();
+        if (this.renderedSinceLastMetric >= 16 || now - this.lastRenderMetricTime >= 500) {
+          reportFrontendMetric({
+            event: "text_render_progress",
+            rendered_since_last_metric: this.renderedSinceLastMetric,
+            queue_remaining: this.queue.length,
+            visible_chars: this.element.textContent.length,
+          });
+          this.renderedSinceLastMetric = 0;
+          this.lastRenderMetricTime = now;
+        }
+
         const delay = this.queue.length > 10 ? 48 : 96;
         this.timer = setTimeout(() => this.tick(), delay);
+      }
+
+      reportFirstVisible(item) {
+        if (!item || typeof item === "string" || !item.isFirstVisibleForMessage) {
+          return;
+        }
+        const context = item.metricContext || {};
+        const browserVisibleWallTimeMs = Date.now();
+        const browserVisiblePerfMs = performance.now();
+        reportFrontendMetric({
+          event: "text_first_visible",
+          text_message_id: context.text_message_id || null,
+          new_chars: context.new_chars ?? null,
+          segment_end: Boolean(context.segment_end),
+          processed_audio_seconds: context.processed_audio_seconds ?? null,
+          server_send_wall_time_ms: context.server_send_wall_time_ms || null,
+          server_send_perf_ms: context.server_send_perf_ms || null,
+          browser_receive_wall_time_ms: context.browser_receive_wall_time_ms || null,
+          browser_receive_perf_ms: context.browser_receive_perf_ms || null,
+          browser_visible_wall_time_ms: browserVisibleWallTimeMs,
+          browser_visible_perf_ms: browserVisiblePerfMs,
+          server_to_visible_wall_ms: context.server_send_wall_time_ms ? browserVisibleWallTimeMs - context.server_send_wall_time_ms : null,
+          receive_to_visible_perf_ms: context.browser_receive_perf_ms ? browserVisiblePerfMs - context.browser_receive_perf_ms : null,
+          visible_chars: this.element.textContent.length,
+          queue_remaining: this.queue.length,
+        });
       }
 
       updateSentenceBreaks(text) {
@@ -674,58 +832,112 @@
 
     class SpeechAudioQueue {
       constructor() {
-        this.items = [];
-        this.playing = false;
-        this.currentAudio = null;
-        this.currentUrl = null;
+        this.worker = null;
+        this.playerNode = null;
+        this.playerPort = null;
+        this.audioContext = null;
+        this.targetSampleRate = 48000;
+      }
+
+      async connect(url, sessionId, audioContext) {
+        this.reset();
+        this.audioContext = audioContext;
+        this.targetSampleRate = audioContext.sampleRate;
+        await this.ensurePlayer(audioContext);
+        this.ensureWorker();
+
+        await new Promise((resolve, reject) => {
+          let settled = false;
+          const timeout = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            reject(new Error("TTS audio websocket timed out"));
+          }, 5000);
+
+          const handleMessage = (event) => {
+            const message = event.data || {};
+            if (message.type === "connected") {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timeout);
+              this.worker.removeEventListener("message", handleMessage);
+              resolve();
+            } else if (message.type === "error") {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timeout);
+              this.worker.removeEventListener("message", handleMessage);
+              reject(new Error(message.error || "TTS audio websocket error"));
+            }
+          };
+
+          this.worker.addEventListener("message", handleMessage);
+          this.worker.postMessage({
+            type: "connect",
+            url,
+            sessionId,
+            targetSampleRate: this.targetSampleRate,
+            playerPort: this.playerPort,
+          }, [this.playerPort]);
+          this.playerPort = null;
+        });
+      }
+
+      async ensurePlayer(audioContext) {
+        if (this.playerNode) return;
+        await audioContext.audioWorklet.addModule("tts_player_processor.js");
+        this.playerNode = new AudioWorkletNode(audioContext, "tts-player", {
+          numberOfInputs: 0,
+          numberOfOutputs: 1,
+          outputChannelCount: [1],
+        });
+        const channel = new MessageChannel();
+        this.playerNode.port.postMessage({ type: "bind", port: channel.port1 }, [channel.port1]);
+        this.playerPort = channel.port2;
+        this.playerNode.connect(audioContext.destination);
+      }
+
+      ensureWorker() {
+        if (this.worker) return;
+        this.worker = new Worker("audio_worker.js");
+        this.worker.onmessage = (event) => {
+          const message = event.data || {};
+          if (message.type === "metric" && message.metric) {
+            reportFrontendMetric(message.metric);
+          } else if (message.type === "error") {
+            reportFrontendMetric({
+              event: "tts_audio_worker_error",
+              error: String(message.error || "unknown"),
+            });
+            console.warn("TTS audio worker error:", message.error);
+          }
+        };
       }
 
       enqueue(base64Audio) {
-        this.items.push(base64Audio);
-        this.playNext();
+        this.ensureWorker();
+        this.worker.postMessage({
+          type: "decode_base64",
+          audio: base64Audio,
+        });
       }
 
       reset() {
-        this.items = [];
-        if (this.currentAudio) {
-          this.currentAudio.pause();
-          this.currentAudio = null;
+        if (this.worker) {
+          this.worker.postMessage({ type: "reset" });
+          const worker = this.worker;
+          window.setTimeout(() => worker.terminate(), 100);
+          this.worker = null;
         }
-        if (this.currentUrl) {
-          URL.revokeObjectURL(this.currentUrl);
-          this.currentUrl = null;
+        if (this.playerNode) {
+          this.playerNode.disconnect();
+          this.playerNode = null;
         }
-        this.playing = false;
-      }
-
-      playNext() {
-        if (this.playing || this.items.length === 0) return;
-
-        this.playing = true;
-        const base64Audio = this.items.shift();
-        const bytes = Uint8Array.from(atob(base64Audio), (char) => char.charCodeAt(0));
-        const blob = new Blob([bytes], { type: "audio/wav" });
-        const url = URL.createObjectURL(blob);
-        const audio = new Audio(url);
-
-        this.currentAudio = audio;
-        this.currentUrl = url;
-
-        const finish = () => {
-          URL.revokeObjectURL(url);
-          if (this.currentAudio === audio) {
-            this.currentAudio = null;
-            this.currentUrl = null;
-          }
-          this.playing = false;
-          this.playNext();
-        };
-
-        audio.addEventListener("ended", finish, { once: true });
-        audio.addEventListener("error", finish, { once: true });
-        audio.play().catch(finish);
+        this.playerPort = null;
+        this.audioContext = null;
       }
     }
+
 
     textAnimator = new TextAnimator(transcriptText);
     speechAudioQueue = new SpeechAudioQueue();
