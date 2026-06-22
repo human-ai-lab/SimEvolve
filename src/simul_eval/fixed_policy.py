@@ -21,7 +21,7 @@ from st_backbone.model import (
     _decode_generation_kwargs,
     create_st_model,
 )
-from stream_eval.processor.naive_processor_dialogue import (
+from stream_eval.processor.fixed_processor_dialogue import (
     _load_model_config,
     _make_decode_config,
     _normalize_incremental_text,
@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 
 @entrypoint
-class SwiftSTNaivePolicy(SpeechToTextAgent):
+class SwiftSTFixedPolicy(SpeechToTextAgent):
     """SimulEval speech-to-text policy using SwiftST prefix continuation."""
 
     _model: ClassVar[torch.nn.Module | None] = None

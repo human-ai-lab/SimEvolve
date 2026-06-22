@@ -64,6 +64,8 @@ class DecodeConfig:
     top_p: float | None = None
     top_k: int | None = None
     temperature: float = 0.0
+    repetition_penalty: float = 1.0
+    no_repeat_ngram_size: int = 0
     min_length: int = 1
     seed: int = 42
 
@@ -827,6 +829,10 @@ def _decode_generation_kwargs(cfg: DecodeConfig) -> dict[str, object]:
             kwargs["top_p"] = cfg.top_p
         if cfg.top_k is not None:
             kwargs["top_k"] = cfg.top_k
+    if cfg.repetition_penalty != 1.0:
+        kwargs["repetition_penalty"] = cfg.repetition_penalty
+    if cfg.no_repeat_ngram_size > 0:
+        kwargs["no_repeat_ngram_size"] = cfg.no_repeat_ngram_size
 
     return kwargs
 

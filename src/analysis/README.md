@@ -1,7 +1,7 @@
 # Analysis scripts
 
 This directory contains analysis helpers for SimulEval output directories such as
-`exp_results/simuleval_results/en-de/naive-prefix/st_offline`.
+`exp_results/simuleval_results/en-de/fixed-prefix/st_offline`.
 
 Both scripts update only `scores.json`; they preserve existing keys and append or
 overwrite their own analysis keys.
@@ -19,14 +19,14 @@ Useful switches:
 
 ```bash
 RUN_NLI=0 LIMIT=10 zsh src/analysis/run_analysis.sh en-de
-POLICY_NAME=naive-prefix EXP_NAME=st_offline zsh src/analysis/run_analysis.sh en-de
+POLICY_NAME=fixed-prefix EXP_NAME=st_offline zsh src/analysis/run_analysis.sh en-de
 ```
 
 ## Monotonicity
 
 ```bash
 uv run python src/analysis/score_monotonicity.py \
-  --output exp_results/simuleval_results/en-de/naive-prefix/st_offline \
+  --output exp_results/simuleval_results/en-de/fixed-prefix/st_offline \
   --eval-data data/evaluation_data/en-de/simul_eval_acl \
   --root-path . \
   --awesome-align-command 'awesome-align --data_file {input} --output_file {output} --model_name_or_path bert-base-multilingual-cased --tokenizer_name bert-base-multilingual-cased --extraction softmax'
@@ -53,7 +53,7 @@ Sentence-level monotonicity scores are written separately to `monotonicity_score
 
 ```bash
 uv run python src/analysis/score_nli.py \
-  --output exp_results/simuleval_results/en-de/naive-prefix/st_offline \
+  --output exp_results/simuleval_results/en-de/fixed-prefix/st_offline \
   --model joeddav/xlm-roberta-large-xnli \
   --batch-size 8 \
   --device auto

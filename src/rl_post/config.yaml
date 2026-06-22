@@ -46,7 +46,7 @@ reward:
   comet_weight: 1.0
   monotonicity_coef: 0.2
   monotonicity_threshold: 0.9
-  repetition_coef: 0.2
+  repetition_coef: 0.05
   eos_bonus_coef: 0.05
   validation_scorer: xcomet
   best_model_metric: xcomet
@@ -62,12 +62,7 @@ reward:
   # Split large validation/reward requests sent to the persistent XCOMET process.
   comet_request_size: 128
   comet_gpus: 1
-  nli_model: joeddav/xlm-roberta-large-xnli
-  nli_python: null
-  nli_device: auto
-  nli_visible_devices: null
-  nli_batch_size: 16
-  nli_request_size: 128
+  repetition_threshold: 0.65
 
 grpo:
   # Reuse each rollout batch for 10 optimizer updates.

@@ -24,6 +24,8 @@ dependencies = [
     "transformers>=4.57.0",
     "silero-vad>=6.0.0",
     "pytest>=9.0.3",
+    "fugashi>=1.5.2",
+    "unidic-lite>=1.0.8",
 ]
 
 [build-system]

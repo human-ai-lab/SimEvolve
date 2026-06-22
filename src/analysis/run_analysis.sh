@@ -14,7 +14,7 @@ Examples:
 Environment overrides:
   EXP_ROOT=exp_results/simuleval_results
   EVAL_DATA_NAME=simul_eval_acl
-  POLICY_NAME=             # optional, e.g. naive-prefix
+  POLICY_NAME=             # optional, e.g. fixed-prefix
   EXP_NAME=                # optional, e.g. st_offline
   RUN_MONO=1
   RUN_NLI=1

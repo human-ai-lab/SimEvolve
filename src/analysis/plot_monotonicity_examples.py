@@ -153,7 +153,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Plot en-ja monotonicity alignment examples as SVG.")
     parser.add_argument("--output-dir", default="exp_results/simuleval_results/figures", type=Path)
     parser.add_argument("--lang-pair", default="en-ja")
-    parser.add_argument("--setting-dir", default="exp_results/simuleval_results/en-ja/naive-prefix/1.0", type=Path)
+    parser.add_argument("--setting-dir", type=Path)
     parser.add_argument("--source-text", default="data/acl6060_src_text.txt", type=Path)
     parser.add_argument("--indices", nargs="+", default=["58", "337"])
     return parser.parse_args()

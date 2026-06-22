@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
     """Decode from one full speech prompt plus assistant prefix.
 
-    Unlike ``naive_processor_dialogue``, this processor does not keep an LLM
+    Unlike ``fixed_processor_dialogue``, this processor does not keep an LLM
     multi-turn KV cache. For every incoming chunk, it concatenates the current
     chunk to the retained speech context, places that whole speech context in a
     single user prompt, appends the assistant translation emitted so far as a

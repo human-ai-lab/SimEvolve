@@ -753,6 +753,24 @@ def test_hiragana_to_katakana() -> None:
     assert _hiragana_to_katakana("れきし テスト") == "レキシ テスト"
 
 
+def test_japanese_preprocessor_formats_katakana_words() -> None:
+    from tts.japanese import _JapaneseToken, _join_katakana_tokens, _normalize_token
+
+    converted = _join_katakana_tokens(
+        _normalize_token(token)
+        for token in (
+            _JapaneseToken("歴史", "レキシ"),
+            _JapaneseToken("的", "テキ"),
+            _JapaneseToken("世界", "せかい"),
+            _JapaneseToken("、", "、"),
+            _JapaneseToken("過去", "カコ"),
+            _JapaneseToken("。", "。"),
+        )
+    )
+
+    assert converted == "レキシ テキ セカイ、カコ。"
+
+
 def test_japanese_preprocessor_smoke() -> None:
     pytest.importorskip("fugashi")
     from tts.japanese import JapaneseTextPreprocessor

@@ -29,6 +29,8 @@ model:
       top_p: null
       top_k: null
       temperature: 0.0
+      repetition_penalty: 1.2
+      no_repeat_ngram_size: 4
       min_length: 1
       seed: 42
 
