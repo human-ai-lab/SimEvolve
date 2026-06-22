@@ -149,10 +149,9 @@ class SubprocessTTSBackend:
 
         env = os.environ.copy()
         env.pop("VIRTUAL_ENV", None)
-        venv_dir = self.python.parent.parent
-        site_packages = venv_dir / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}" / "site-packages"
+        site_packages = self._target_site_packages()
         pythonpath = [
-            str(site_packages),
+            site_packages,
             str(self.root_dir / "src"),
             str(self.root_dir),
             str(self.root_dir / "third_party" / "CosyVoice"),
@@ -202,6 +201,22 @@ class SubprocessTTSBackend:
         if not path.is_absolute():
             path = self.root_dir / path
         return path
+
+    def _target_site_packages(self) -> str:
+        try:
+            return subprocess.check_output(
+                [str(self.python), "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
+                cwd=str(self.root_dir),
+                text=True,
+            ).strip()
+        except Exception:
+            venv_dir = self.python.parent.parent
+            return str(
+                venv_dir
+                / "lib"
+                / f"python{sys.version_info.major}.{sys.version_info.minor}"
+                / "site-packages"
+            )
 
     @staticmethod
     def _default_python(config: SimpleNamespace) -> str:

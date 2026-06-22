@@ -16,9 +16,9 @@ Examples:
   DEVICE=0 TTS_ENABLED=true zsh demo/run_demo.sh
   DEVICE=0 DECODE_MODE=beam zsh demo/run_demo.sh
 
-If no device is provided, demo/config/simulsense_vad.yaml is used as-is.
+If no device is provided, the speech processor config is used as-is.
 If no TTS flag is provided, demo/config/server.yaml is used as-is.
-If no decode mode is provided, demo/config/simulsense_vad.yaml is used as-is.
+If no decode mode is provided, the speech processor config is used as-is.
 Accepted TTS values: true/false, 1/0, yes/no, on/off.
 Accepted decode modes: current/default/config, sample, beam/beam_search.
 BEAM_SIZE can override the beam mode size; default: 2.
@@ -34,11 +34,11 @@ SCRIPT_PATH=${(%):-%x}
 SCRIPT_DIR=${SCRIPT_PATH:A:h}
 ROOT_DIR=$(cd "${SCRIPT_DIR}/.." && pwd)
 SERVER_CONFIG=${SERVER_CONFIG:-demo/config/server.yaml}
-SPEECH_PROCESSOR_CONFIG=${SPEECH_PROCESSOR_CONFIG:-demo/config/simulsense_vad.yaml}
+SPEECH_PROCESSOR_CONFIG=${SPEECH_PROCESSOR_CONFIG:-demo/config/processor_vad.yaml}
 device_arg=${1:-${DEVICE:-}}
 tts_enabled_arg=${2:-${TTS_ENABLED:-}}
 decode_mode_arg=${3:-${DECODE_MODE:-}}
-beam_size=${BEAM_SIZE:-2}
+beam_size=${BEAM_SIZE:-4}
 if [[ -z "${3:-}" && -n "${tts_enabled_arg}" ]]; then
     case "${tts_enabled_arg:l}" in
         current|default|config|sample|beam|beam_search)
@@ -69,13 +69,16 @@ if [[ -n "${device_arg}" || -n "${decode_mode_arg}" ]]; then
     case "${device_arg}" in
         "")
             runtime_device=""
+            runtime_visible_devices=""
             ;;
         cpu|cuda|cuda:*)
             runtime_device=${device_arg}
+            runtime_visible_devices=""
             ;;
         *)
             export CUDA_VISIBLE_DEVICES=${device_arg}
             runtime_device=cuda
+            runtime_visible_devices=${device_arg}
             ;;
     esac
 
@@ -96,9 +99,9 @@ if [[ -n "${device_arg}" || -n "${decode_mode_arg}" ]]; then
         esac
     fi
 
-    runtime_speech_config=$(mktemp /tmp/swiftst-demo-simulsense-vad.XXXXXX.yaml)
+    runtime_speech_config=$(mktemp /tmp/swiftst-demo-fixed-dialogue-vad.XXXXXX.yaml)
     temp_files+=("${runtime_speech_config}")
-    uv run python - "${SPEECH_PROCESSOR_CONFIG}" "${runtime_speech_config}" "${runtime_device}" "${runtime_decode_mode}" "${beam_size}" <<'PY'
+    uv run python - "${SPEECH_PROCESSOR_CONFIG}" "${runtime_speech_config}" "${runtime_device}" "${runtime_visible_devices}" "${runtime_decode_mode}" "${beam_size}" <<'PY'
 import sys
 from pathlib import Path
 
@@ -110,11 +113,15 @@ class IndentedDumper(yaml.SafeDumper):
         return super().increase_indent(flow=flow, indentless=False)
 
 
-source, target, device, decode_mode, beam_size_text = sys.argv[1:]
+source, target, device, visible_devices, decode_mode, beam_size_text = sys.argv[1:]
 with open(source, "r", encoding="utf-8") as f:
     config = yaml.safe_load(f) or {}
 if device:
     config["device"] = device
+    if visible_devices:
+        config["simulst_visible_devices"] = visible_devices
+    else:
+        config.pop("simulst_visible_devices", None)
 if decode_mode == "beam":
     decode = config.setdefault("decode", {})
     decode["beam_num"] = int(beam_size_text)
@@ -152,9 +159,9 @@ if [[ -n "${tts_enabled_arg}" ]]; then
             ;;
     esac
 
-    runtime_server_config=$(mktemp /tmp/swiftst-demo-server.XXXXXX.yaml)
-    temp_files+=("${runtime_server_config}")
-    uv run python - "${SERVER_CONFIG}" "${runtime_server_config}" "${runtime_tts_enabled}" <<'PY'
+    runtime_tts_config=$(mktemp /tmp/swiftst-demo-processor-tts.XXXXXX.yaml)
+    temp_files+=("${runtime_tts_config}")
+    uv run python - "${runtime_speech_config}" "${runtime_tts_config}" "${runtime_tts_enabled}" <<PY
 import sys
 from pathlib import Path
 
@@ -179,7 +186,8 @@ Path(target).parent.mkdir(parents=True, exist_ok=True)
 with open(target, "w", encoding="utf-8") as f:
     yaml.dump(config, f, Dumper=IndentedDumper, sort_keys=False, allow_unicode=True)
 PY
-    echo "Using tts.enabled=${runtime_tts_enabled} (config: ${runtime_server_config})"
+    runtime_speech_config=${runtime_tts_config}
+    echo "Using tts.enabled=${runtime_tts_enabled} (config: ${runtime_speech_config})"
 fi
 
 uv run python demo/server.py \

@@ -42,7 +42,7 @@ uv run zsh demo/run_demo.sh 0 true
 uv run zsh demo/run_demo.sh 0 false beam
 ```
 
-Before running the demo, prepare or override the paths in `demo/config/simulsense_vad.yaml`:
+Before running the demo, prepare or override the paths in `demo/config/processor_vad.yaml`:
 
 ```yaml
 checkpoint: checkpoints/multilingual/rl_stream/best

@@ -25,6 +25,22 @@ uv pip install \
 
 uv pip install \
   --python "${COSYVOICE_VENV}/bin/python" \
+  --index-strategy unsafe-best-match \
+  "numpy==1.26.4" \
+  "Cython>=3"
+
+uv pip install \
+  --python "${COSYVOICE_VENV}/bin/python" \
+  --index-strategy unsafe-best-match \
+  --reinstall \
+  --no-build-isolation \
+  --no-binary pyworld \
+  "numpy==1.26.4" \
+  "Cython>=3" \
+  "pyworld==0.3.4"
+
+uv pip install \
+  --python "${COSYVOICE_VENV}/bin/python" \
   --index https://download.pytorch.org/whl/cu128 \
   --index-strategy unsafe-best-match \
   "torch==2.9.1" \
