@@ -138,70 +138,38 @@ def test_tts_coordinator_flushes_english_after_twelve_words() -> None:
     assert coordinator.pending_tts_text == ""
 
 
-def test_tts_coordinator_uses_language_specific_flush_min_units() -> None:
+def test_tts_coordinator_counts_cjk_non_punctuation_chars_for_flush() -> None:
     coordinator = ClientTTSCoordinator(
         client_id=1,
         websocket=None,
-        tts_config=SimpleNamespace(
-            enabled=True,
-            prompt_duration_seconds=4.0,
-            prompt_wav="prompt.wav",
-            flush_min_units=12,
-            flush_min_units_by_lang={"zh": 5, "en": 3},
-        ),
-        backend_provider=None,
+        tts_config=SimpleNamespace(enabled=True, flush_min_units=4),
+        tts_runtime=None,
     )
-    coordinator.enabled = True
 
-    coordinator.target_lang = "zh-cn"
-    asyncio.run(coordinator.handle_output(SimpleNamespace(
-        new_string="一二三四五",
-        deleted_string="",
-        segment_end=False,
-    )))
-    assert coordinator.tts_request_sequence == 1
-
-    coordinator.target_lang = "en"
-    asyncio.run(coordinator.handle_output(SimpleNamespace(
-        new_string="one two three",
-        deleted_string="",
-        segment_end=False,
-    )))
-    assert coordinator.tts_request_sequence == 2
-
-
-def test_tts_coordinator_uses_init_flush_min_units_for_first_flush_only() -> None:
-    coordinator = ClientTTSCoordinator(
-        client_id=1,
-        websocket=None,
-        tts_config=SimpleNamespace(
-            enabled=True,
-            prompt_duration_seconds=4.0,
-            prompt_wav="prompt.wav",
-            flush_min_units=12,
-            init_flush_min_units=6,
-            flush_min_units_by_lang={"zh": 18},
-        ),
-        backend_provider=None,
-    )
-    coordinator.enabled = True
     coordinator.target_lang = "zh"
+    assert coordinator._tts_flush_units("你，好。吗") == 3
+    assert coordinator._should_flush_tts_text("你，好。吗") is False
+    assert coordinator._tts_flush_units("你，好。吗啊") == 4
+    assert coordinator._should_flush_tts_text("你，好。吗啊") is True
 
-    asyncio.run(coordinator.handle_output(SimpleNamespace(
-        new_string="一二三四五六",
-        deleted_string="",
-        segment_end=False,
-    )))
-    assert coordinator.tts_request_sequence == 1
-    assert coordinator.pending_tts_text == ""
+    coordinator.target_lang = "ja"
+    assert coordinator._tts_flush_units("あ、い。うえ") == 4
+    assert coordinator._should_flush_tts_text("あ、い。うえ") is True
 
-    asyncio.run(coordinator.handle_output(SimpleNamespace(
-        new_string="七八九十十一十二",
-        deleted_string="",
-        segment_end=False,
-    )))
-    assert coordinator.tts_request_sequence == 1
-    assert coordinator.pending_tts_text == "七八九十十一十二"
+
+def test_tts_coordinator_counts_space_separated_words_for_non_cjk_flush() -> None:
+    coordinator = ClientTTSCoordinator(
+        client_id=1,
+        websocket=None,
+        tts_config=SimpleNamespace(enabled=True, flush_min_units=4),
+        tts_runtime=None,
+    )
+    coordinator.target_lang = "en"
+
+    assert coordinator._tts_flush_units("one two three") == 3
+    assert coordinator._should_flush_tts_text("one two three") is False
+    assert coordinator._tts_flush_units("one two three four") == 4
+    assert coordinator._should_flush_tts_text("one two three four") is True
 
 
 def test_tts_coordinator_waits_for_input_prompt_without_clearing_pending_text() -> None:
@@ -214,8 +182,7 @@ def test_tts_coordinator_waits_for_input_prompt_without_clearing_pending_text() 
             prompt_duration_seconds=3.0,
             default_speaker="default",
             speakers=[SimpleNamespace(id="default", label="Default", prompt_wav="", prompt_text="")],
-            flush_min_units=12,
-            init_flush_min_units=6,
+            flush_min_units=4,
         ),
         backend_provider=None,
     )
@@ -491,7 +458,7 @@ def test_normalize_tts_config_defaults_to_disabled() -> None:
     assert config.japanese_preprocess == "mecab_unidic"
     assert config.instruction_prefix == "You are a helpful assistant."
     assert config.prompt_duration_seconds == 4.0
-    assert config.flush_min_units == 12
+    assert config.flush_min_units == 4
     assert config.default_speaker == "default"
     assert [(speaker.id, speaker.label) for speaker in config.speakers] == [("default", "Default")]
     assert not hasattr(config, "magictts_checkpoint")

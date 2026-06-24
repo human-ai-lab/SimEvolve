@@ -29,7 +29,7 @@ tts:
     enabled: false
     backend: magictts # cosyvoice3 or magictts
     stream: false
-    visible_devices: "3"
+    flush_min_units: 4
     default_speaker: default
     speakers:
       - id: default

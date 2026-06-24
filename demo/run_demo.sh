@@ -15,10 +15,12 @@ Examples:
   zsh demo/run_demo.sh 0 false beam # disable TTS and use beam search
   DEVICE=0 TTS_ENABLED=true zsh demo/run_demo.sh
   DEVICE=0 DECODE_MODE=beam zsh demo/run_demo.sh
+  DEVICE=0 TTS_VISIBLE_DEVICES=1 TTS_ENABLED=true zsh demo/run_demo.sh
 
 If no device is provided, the speech processor config is used as-is.
 If no TTS flag is provided, demo/config/server.yaml is used as-is.
 If no decode mode is provided, the speech processor config is used as-is.
+TTS follows the main GPU unless TTS_VISIBLE_DEVICES is set.
 Accepted TTS values: true/false, 1/0, yes/no, on/off.
 Accepted decode modes: current/default/config, sample, beam/beam_search.
 BEAM_SIZE can override the beam mode size; default: 2.
@@ -161,7 +163,7 @@ if [[ -n "${tts_enabled_arg}" ]]; then
 
     runtime_tts_config=$(mktemp /tmp/swiftst-demo-processor-tts.XXXXXX.yaml)
     temp_files+=("${runtime_tts_config}")
-    uv run python - "${runtime_speech_config}" "${runtime_tts_config}" "${runtime_tts_enabled}" <<PY
+    uv run python - "${runtime_speech_config}" "${runtime_tts_config}" "${runtime_tts_enabled}" "${TTS_VISIBLE_DEVICES:-}" <<PY
 import sys
 from pathlib import Path
 
@@ -173,20 +175,31 @@ class IndentedDumper(yaml.SafeDumper):
         return super().increase_indent(flow=flow, indentless=False)
 
 
-source, target, enabled_text = sys.argv[1:]
+source, target, enabled_text, tts_visible_devices = sys.argv[1:]
 with open(source, "r", encoding="utf-8") as f:
     config = yaml.safe_load(f) or {}
 tts = config.setdefault("tts", {})
 common = tts.setdefault("common", {}) if isinstance(tts, dict) else {}
 if isinstance(common, dict):
     common["enabled"] = enabled_text == "true"
+    if tts_visible_devices.strip():
+        common["visible_devices"] = tts_visible_devices.strip()
+    else:
+        common.pop("visible_devices", None)
 else:
     tts["enabled"] = enabled_text == "true"
+    if tts_visible_devices.strip():
+        tts["visible_devices"] = tts_visible_devices.strip()
+    else:
+        tts.pop("visible_devices", None)
 Path(target).parent.mkdir(parents=True, exist_ok=True)
 with open(target, "w", encoding="utf-8") as f:
     yaml.dump(config, f, Dumper=IndentedDumper, sort_keys=False, allow_unicode=True)
 PY
     runtime_speech_config=${runtime_tts_config}
+    if [[ -n "${TTS_VISIBLE_DEVICES:-}" ]]; then
+        echo "Using tts.visible_devices=${TTS_VISIBLE_DEVICES} (config: ${runtime_speech_config})"
+    fi
     echo "Using tts.enabled=${runtime_tts_enabled} (config: ${runtime_speech_config})"
 fi
 

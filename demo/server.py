@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import traceback
+import unicodedata
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -647,6 +648,7 @@ class ClientTTSCoordinator:
         self.target_lang: str | None = None
         self.text_tracker = TTSTextTracker()
         self.pending_tts_text = ""
+        self.flush_min_units = int(getattr(tts_config, "flush_min_units", 4))
         self.speaker_id = self.default_speaker_id
         self.config_prompt_wav: Path | None = None
         self.config_prompt_text: str = ""
@@ -696,12 +698,12 @@ class ClientTTSCoordinator:
         if not text.strip():
             return
 
+        self.pending_tts_text += text
         if not self.prompt_ready.is_set():
-            self.pending_tts_text += text
             return
 
         await self._ensure_tts_worker_if_ready()
-        self._enqueue_tts_text(text)
+        await self.flush_pending_if_ready()
 
     def accept_audio(
         self,
@@ -721,11 +723,11 @@ class ClientTTSCoordinator:
             return True
         return False
 
-    async def flush_pending_if_ready(self) -> None:
+    async def flush_pending_if_ready(self, *, force: bool = False) -> None:
         if not self.enabled or not self.prompt_ready.is_set() or not self._has_active_prompt():
             return
         await self._ensure_tts_worker_if_ready()
-        if self.pending_tts_text.strip():
+        if self.pending_tts_text.strip() and (force or self._should_flush_tts_text(self.pending_tts_text)):
             self._enqueue_tts_text(self.pending_tts_text)
             self.pending_tts_text = ""
 
@@ -744,7 +746,7 @@ class ClientTTSCoordinator:
             return
         if not self.prompt_ready.is_set() and self._has_active_prompt():
             self.prompt_ready.set()
-        await self.flush_pending_if_ready()
+        await self.flush_pending_if_ready(force=True)
 
     async def close(self) -> None:
         self.prompt_recorder.clear()
@@ -902,6 +904,19 @@ class ClientTTSCoordinator:
 
     def _normalize_tts_text(self, text: str) -> str:
         return _normalize_magictts_chinese_text(text, self.target_lang, self.backend_name)
+
+    def _should_flush_tts_text(self, text: str) -> bool:
+        return self._tts_flush_units(text) >= self.flush_min_units
+
+    def _tts_flush_units(self, text: str) -> int:
+        lang = (self.target_lang or "").lower()
+        if lang == "ja" or lang.startswith("ja-") or lang == "zh" or lang.startswith("zh-"):
+            return sum(
+                1
+                for char in text
+                if not char.isspace() and not unicodedata.category(char).startswith("P")
+            )
+        return len(text.split())
 
 
 class DemoMessageProcessor:
@@ -1224,6 +1239,7 @@ def normalize_tts_config(config: SimpleNamespace | None) -> SimpleNamespace:
         "visible_devices": None,
         "default_speaker": "default",
         "speakers": [],
+        "flush_min_units": 4,
     }
     backend_defaults = {
         "cosyvoice3": {
@@ -1648,6 +1664,7 @@ async def main(args: argparse.Namespace) -> None:
     reset_metrics_log_file(getattr(server_config, "metrics", SimpleNamespace(enabled=False)))
     setup_metrics_logger(getattr(server_config, "metrics", SimpleNamespace(enabled=False)))
     tts_config = normalize_tts_config(getattr(speech_config, "tts", getattr(server_config, "tts", None)))
+    _apply_visible_devices(getattr(speech_config, "simulst_visible_devices", None), label="SimulST")
     tts_runtime = None
     if bool(getattr(tts_config, "enabled", False)):
         tts_runtime = TTSRuntime()
@@ -1658,7 +1675,6 @@ async def main(args: argparse.Namespace) -> None:
             str(getattr(speech_config, "target_language", "") or "") or None,
         ))
         LOGGER.info("Started TTS worker in %.3f seconds.", time.time() - start_time)
-    _apply_visible_devices(getattr(speech_config, "simulst_visible_devices", None), label="SimulST")
 
     pool_size = int(getattr(server_config, "pool_size", 1))
     acquire_timeout = float(getattr(server_config, "acquire_timeout", 30))
