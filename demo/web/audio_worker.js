@@ -22,15 +22,6 @@ function clearPlayer() {
   }
 }
 
-function decodeBase64(base64Audio) {
-  const binary = atob(base64Audio);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return bytes.buffer;
-}
-
 function readString(view, offset, length) {
   let text = "";
   for (let index = 0; index < length; index += 1) {
@@ -192,8 +183,6 @@ self.onmessage = (event) => {
     } else if (message.type === "reset") {
       closeSocket();
       clearPlayer();
-    } else if (message.type === "decode_base64" && message.audio) {
-      sendPcmToPlayer(decodeBase64(message.audio));
     }
   } catch (error) {
     self.postMessage({ type: "error", error: String(error) });

@@ -129,6 +129,8 @@
     let textAnimator;
     let speechAudioQueue;
     let isRecording = false;
+    let isStarting = false;
+    let isStopping = false;
     let ttsAvailable = false;
 
     startBtn.disabled = true;
@@ -155,12 +157,21 @@
     });
 
     startBtn.addEventListener("click", async () => {
+      if (isStarting || isRecording || isStopping) {
+        return;
+      }
+      isStarting = true;
+      updateStartAvailability();
       if (!tgtLanguageSelect.value) {
+        isStarting = false;
+        updateStartAvailability();
         updateStatus("Select target", "error");
         return;
       }
       if (!navigator.mediaDevices) {
         updateStatus("Microphone unavailable", "error");
+        isStarting = false;
+        updateStartAvailability();
         return;
       }
 
@@ -223,6 +234,8 @@
         setupVisualizer(client.stream, client.audioContext);
 
         setRecordingControls(true);
+        isStarting = false;
+        updateStartAvailability();
       } catch (error) {
         console.error(error);
         updateStatus("Microphone error", "error");
@@ -231,14 +244,19 @@
           client = null;
         }
         speechAudioQueue.reset();
+        isStarting = false;
         setRecordingControls(false);
       }
     });
 
     stopBtn.addEventListener("click", async () => {
+      if (isStopping || (!isRecording && !isStarting)) {
+        return;
+      }
+      isStopping = true;
+      stopBtn.disabled = true;
+      startBtn.disabled = true;
       reportFrontendMetric({ event: "recording_stop_requested" });
-      textAnimator.clearQueue();
-
       if (client) {
         await client.stop();
         client.closeSocket();
@@ -246,13 +264,14 @@
       }
 
       speechAudioQueue.reset();
-      textAnimator.reset();
       cancelAnimationFrame(animationId);
       analyser = null;
       visualLevels = [];
       ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
 
       updateStatus("Stopped", "idle");
+      isStarting = false;
+      isStopping = false;
       setRecordingControls(false);
     });
 
@@ -283,10 +302,6 @@
         return;
       }
 
-      if (message.tts_audio) {
-        speechAudioQueue.enqueue(message.tts_audio);
-        return;
-      }
 
       if (message.tts_error) {
         console.warn("TTS error:", message.tts_error);
@@ -481,21 +496,21 @@
 
     function setRecordingControls(recording) {
       isRecording = recording;
-      stopBtn.disabled = !isRecording;
-      srcLanguageSelect.disabled = isRecording;
-      tgtLanguageSelect.disabled = isRecording;
+      stopBtn.disabled = !isRecording || isStopping;
+      srcLanguageSelect.disabled = isRecording || isStarting || isStopping;
+      tgtLanguageSelect.disabled = isRecording || isStarting || isStopping;
       updateTtsToggleAvailability();
       updateStartAvailability();
     }
 
     function updateStartAvailability() {
-      startBtn.disabled = isRecording || !tgtLanguageSelect.value;
+      startBtn.disabled = isRecording || isStarting || isStopping || !tgtLanguageSelect.value;
     }
 
     function updateTtsToggleAvailability() {
-      generateSpeechToggle.disabled = isRecording || !ttsAvailable;
+      generateSpeechToggle.disabled = isRecording || isStarting || isStopping || !ttsAvailable;
       voiceSelectorLabel.hidden = !ttsAvailable;
-      voiceSelect.disabled = isRecording || !ttsAvailable;
+      voiceSelect.disabled = isRecording || isStarting || isStopping || !ttsAvailable;
       if (!ttsAvailable) {
         generateSpeechToggle.checked = false;
         ttsToggleLabel.title = "TTS is disabled in server config";
@@ -525,6 +540,8 @@
     }
 
     function shutdownClient() {
+      isStarting = false;
+      isStopping = false;
       if (client) {
         client.shutdown();
         client = null;
@@ -554,20 +571,30 @@
     function websocketUrl(config) {
       const webui = config.webui || {};
       const secure = webui.secure ?? config.secure;
+      const path = webui.ws_path || config.ws_path || "";
+      if (path) {
+        const sameOriginProtocol = window.location.protocol === "https:" ? "wss" : "ws";
+        return sameOriginProtocol + "://" + window.location.host + path;
+      }
       const protocol = secure ? "wss" : "ws";
       const host = webui.ws_hostname || config.ws_hostname || config.hostname || window.location.hostname;
       const port = webui.ws_port || config.ws_port || config.port || 8080;
-      return `${protocol}://${host}:${port}`;
+      return protocol + "://" + host + ":" + port;
     }
 
     function audioWebsocketUrl(config) {
       const webui = config.webui || {};
       const secure = webui.secure ?? config.secure;
+      const path = webui.audio_ws_path || config.audio_ws_path || "";
+      if (path) {
+        const sameOriginProtocol = window.location.protocol === "https:" ? "wss" : "ws";
+        return sameOriginProtocol + "://" + window.location.host + path;
+      }
       const protocol = secure ? "wss" : "ws";
       const host = webui.audio_ws_hostname || config.audio_ws_hostname || webui.ws_hostname || config.ws_hostname || config.hostname || window.location.hostname;
       const textPort = Number(webui.ws_port || config.ws_port || config.port || 8080);
       const port = webui.audio_ws_port || config.audio_ws_port || (textPort + 1);
-      return `${protocol}://${host}:${port}`;
+      return protocol + "://" + host + ":" + port;
     }
 
     function newSessionId() {
@@ -914,14 +941,6 @@
             console.warn("TTS audio worker error:", message.error);
           }
         };
-      }
-
-      enqueue(base64Audio) {
-        this.ensureWorker();
-        this.worker.postMessage({
-          type: "decode_base64",
-          audio: base64Audio,
-        });
       }
 
       reset() {
