@@ -1064,6 +1064,15 @@ def test_vad_wrapper_waits_until_minimum_speech_buffer() -> None:
     assert len(processor.speech_buffer) == 31999
 
 
+def test_magictts_requires_ffmpeg_and_ffprobe(monkeypatch) -> None:
+    from tts import magictts_compat
+
+    monkeypatch.setattr(magictts_compat, "_find_executable", lambda name: None)
+
+    with pytest.raises(RuntimeError, match="Magic-TTS requires ffmpeg, ffprobe in PATH"):
+        magictts_compat.require_magictts_audio_tools()
+
+
 def test_magictts_compat_loads_and_saves_soundfile_audio(tmp_path) -> None:
     import torch
 
