@@ -91,12 +91,16 @@ class STModelConfig:
 @final
 class StopOnTokens(StoppingCriteria):
     def __init__(self, stop_ids: list[int]) -> None:
-        self._stop_ids = set(stop_ids)
+        self._stop_ids = tuple(int(stop_id) for stop_id in stop_ids)
 
     def __call__(
         self, input_ids: Tensor, scores: Tensor, **kwargs: object
-    ) -> bool:
-        return all(int(token_id) in self._stop_ids for token_id in input_ids[:, -1])
+    ) -> Tensor:
+        if not self._stop_ids:
+            return torch.zeros(input_ids.shape[0], dtype=torch.bool, device=input_ids.device)
+
+        stop_ids = torch.tensor(self._stop_ids, dtype=input_ids.dtype, device=input_ids.device)
+        return (input_ids[:, -1:].eq(stop_ids)).any(dim=1)
 
 
 @final
