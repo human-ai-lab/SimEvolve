@@ -554,12 +554,13 @@ def _streaming_generate_group_batched(
                 return_dict_in_generate=True,
                 output_logits=False,
                 use_cache=True,
-                **_decode_generation_kwargs_for_rl(decode_cfg),
+                **_decode_generation_kwargs_for_rl(decode_cfg, cfg),
             )
 
             sequences_out = outputs.sequences.detach().cpu()
             for candidate_idx in range(group_size):
                 ids = sequences_out[candidate_idx].view(-1)
+                _validate_generated_token_ids(model, ids, candidate_idx=candidate_idx)
                 generated_history[candidate_idx].append(ids)
                 text_history[candidate_idx].append(
                     _normalize_text(model.decode(ids.unsqueeze(0))[0], tgt_lang)
@@ -598,9 +599,21 @@ def _build_generation_context_embeds(
 
     pieces.append(current_turn_embeds.squeeze(0))
     return torch.cat(pieces, dim=0)
+def _validate_generated_token_ids(model: STModel, token_ids: Tensor, *, candidate_idx: int) -> None:
+    if token_ids.numel() == 0:
+        return
+    vocab_size = int(model.llm.get_input_embeddings().num_embeddings)
+    min_id = int(token_ids.min().item())
+    max_id = int(token_ids.max().item())
+    if min_id < 0 or max_id >= vocab_size:
+        raise RuntimeError(
+            "Generated token id is outside the LLM embedding table "
+            f"(candidate={candidate_idx}, min_id={min_id}, max_id={max_id}, vocab_size={vocab_size})."
+        )
 def _ids_embeds(model: STModel, token_ids: Tensor) -> Tensor | None:
     if token_ids.numel() == 0:
         return None
+    _validate_generated_token_ids(model, token_ids.detach().cpu(), candidate_idx=-1)
     return model.llm.get_input_embeddings()(token_ids.to(model.device).view(1, -1))
 def _left_pad_embed_sequences(sequences: list[Tensor], device: torch.device) -> tuple[Tensor, Tensor]:
     max_len = max(sequence.size(0) for sequence in sequences)
@@ -654,7 +667,7 @@ def _streaming_turn_embeds_for_speech(
     tokenized_prompt.input_ids = prompt_ids
     tokenized_prompt.attention_mask = torch.ones_like(prompt_ids)
     return model.wrap_prompt(speech_embeds, tokenized_prompt)
-def _decode_generation_kwargs_for_rl(cfg: DecodeConfig) -> dict[str, object]:
+def _decode_generation_kwargs_for_rl(cfg: DecodeConfig, full_cfg: dict[str, Any]) -> dict[str, object]:
     kwargs: dict[str, object] = {}
     if cfg.do_sample:
         kwargs["temperature"] = cfg.temperature
@@ -662,6 +675,9 @@ def _decode_generation_kwargs_for_rl(cfg: DecodeConfig) -> dict[str, object]:
             kwargs["top_p"] = cfg.top_p
         if cfg.top_k is not None:
             kwargs["top_k"] = cfg.top_k
+        rollout_cfg = full_cfg.get("rollout", {})
+        kwargs["remove_invalid_values"] = bool(rollout_cfg.get("remove_invalid_values", True))
+        kwargs["renormalize_logits"] = bool(rollout_cfg.get("renormalize_logits", True))
     return kwargs
 @torch.no_grad()
 def _streaming_generate(

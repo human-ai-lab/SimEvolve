@@ -12,6 +12,7 @@ from scipy.io import wavfile
 
 from .backend import AudioChunk
 from .magictts_compat import patch_magictts_audio_io
+from .magictts_compat import require_magictts_audio_tools
 
 
 LOGGER = logging.getLogger(__name__)
@@ -217,6 +218,7 @@ class MagicTTSBackend:
         patch_magictts_audio_io()
 
     def _validate_config(self) -> None:
+        require_magictts_audio_tools()
         if not self.magictts_dir.exists():
             raise FileNotFoundError(f"Magic-TTS directory does not exist: {self.magictts_dir}")
         if not self.checkpoint.exists():

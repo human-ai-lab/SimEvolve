@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -41,7 +43,68 @@ def load_audio_24k_mono(path: str | Path, *, sample_rate: int = 24000, hop_lengt
     return tensor, frames
 
 
+def _find_executable(name: str) -> str | None:
+    path = shutil.which(name)
+    if path:
+        return path
+    for directory in ("/usr/bin", "/usr/local/bin", "/bin", "/opt/conda/bin"):
+        candidate = Path(directory) / name
+        if candidate.exists() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def _ensure_audio_tool_path() -> tuple[str | None, str | None]:
+    ffmpeg = _find_executable("ffmpeg")
+    ffprobe = _find_executable("ffprobe")
+    paths = [str(Path(path).parent) for path in (ffmpeg, ffprobe) if path]
+    if paths:
+        current = os.environ.get("PATH", "")
+        parts = [part for part in current.split(os.pathsep) if part]
+        for path in reversed(dict.fromkeys(paths)):
+            if path not in parts:
+                parts.insert(0, path)
+        os.environ["PATH"] = os.pathsep.join(parts)
+    return ffmpeg, ffprobe
+
+
+def require_magictts_audio_tools() -> None:
+    ffmpeg, ffprobe = _ensure_audio_tool_path()
+    missing = [
+        name
+        for name, path in (("ffmpeg", ffmpeg), ("ffprobe", ffprobe))
+        if path is None
+    ]
+    if missing:
+        missing_text = ", ".join(missing)
+        raise RuntimeError(
+            f"Magic-TTS requires {missing_text} in PATH. Install ffmpeg, which provides both ffmpeg "
+            "and ffprobe, or activate an environment that exposes them before enabling TTS."
+        )
+
+
+def _patch_pydub_tools(ffmpeg: str | None, ffprobe: str | None) -> None:
+    try:
+        from pydub import AudioSegment
+        import pydub.utils as pydub_utils
+    except ImportError:
+        return
+
+    if ffmpeg:
+        AudioSegment.converter = ffmpeg
+        AudioSegment.ffmpeg = ffmpeg
+
+    if ffprobe:
+        def get_prober_name() -> str:
+            return ffprobe
+
+        pydub_utils.get_prober_name = get_prober_name
+
+
 def patch_magictts_audio_io() -> None:
+    ffmpeg, ffprobe = _ensure_audio_tool_path()
+    _patch_pydub_tools(ffmpeg, ffprobe)
+
     import torchaudio
 
     torchaudio.load = load_audio_with_soundfile

@@ -14,22 +14,24 @@ target_language: zh
 model_config: src/st_backbone/config.yaml
 model_config_overrides:
   prompt_path: src/st_backbone/st_prompt.json
+  application_background: ""
 checkpoint: checkpoints/multilingual/rl_stream_comet_mono_ngram/best
 vad_threshold: 0.55
-vad_min_silence_duration_ms: 200
-# Clear all processor state after this many seconds of VAD silence; set <=0 to disable.
-vad_clear_silence_seconds: 10.0
 vad_speech_pad_ms: 30
 vad_window_size_samples: 512
+vad_min_silence_duration_ms: 300
 # Defer short VAD tail chunks and merge them into the next speech segment.
-vad_min_flush_chunk_seconds: 0.5
+vad_min_flush_chunk_seconds: 1.0
+# Clear all processor state after this many seconds of VAD silence; set <=0 to disable.
+vad_clear_silence_seconds: 10.0
 
 tts:
   common:
     enabled: false
     backend: magictts # cosyvoice3 or magictts
     stream: false
-    visible_devices: "3"
+    flush_min_units: 0
+    audio_frame_ms: 200
     default_speaker: default
     speakers:
       - id: default
@@ -59,11 +61,11 @@ tts:
 
 decode:
   max_new_tokens: 32
-  do_sample: False
+  do_sample: True
   beam_num: 1
   # demo/run_demo.sh can override decode at startup with decode_mode=sample or decode_mode=beam.
   temperature: 0.6
-  top_p: null
-  top_k: null
+  top_p: 0.95
+  top_k: 20
   repetition_penalty: 1.2
   no_repeat_ngram_size: 4

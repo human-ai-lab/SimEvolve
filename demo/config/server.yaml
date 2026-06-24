@@ -2,6 +2,9 @@ hostname: localhost
 ws_port: 8080
 audio_ws_port: 8081
 http_port: 7860
+single_origin_websockets: false
+single_origin_ws_path: /ws
+single_origin_audio_ws_path: /tts-audio
 secure: false
 pool_size: 1
 acquire_timeout: 30

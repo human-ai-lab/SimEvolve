@@ -25,9 +25,15 @@ Optional environment variables:
   MANIFEST_LIST                       Default: <OUTPUT_DIR>/multilingual_sources.tsv
   SAMPLING_ALPHA                      Multilingual sampling alpha. Default: 0.5
   SAMPLING_UNIT                       lang_pair or source. Default: lang_pair
+  CHUNK_SIZE_SECONDS                  Streaming chunk size in seconds. Default: 2.0
   MAX_NUM_FRAMES_PER_BATCH            Dynamic rollout source-frame budget. Default: 200000
   ROLLOUT_BATCH_SIZE                  Max utterances per rollout step. Default: 4
   GROUP_SIZE                          Candidates per utterance. Default: 6
+  ROLLOUT_TEMPERATURE                 Sampling temperature. Default: 0.7
+  ROLLOUT_TOP_P                       Nucleus sampling top_p. Default: 0.95
+  ROLLOUT_TOP_K                       Top-k sampling; use null to disable. Default: null
+  ROLLOUT_REMOVE_INVALID_VALUES       Sanitize NaN/Inf logits during generation. Default: true
+  ROLLOUT_RENORMALIZE_LOGITS          Renormalize logits after filtering. Default: true
   MAX_STEPS                           Total optimizer update steps. Default: 10000
   UPDATE_EPOCHS                       Default: 10
   LOGPROB_MICRO_BATCH_SIZE            Default: 4
@@ -72,9 +78,15 @@ ST_CONFIG_FILE="${ST_CONFIG_FILE:-${ROOT_PATH}/src/st_backbone/config.yaml}"
 WANDB_PROJECT="${WANDB_PROJECT:-SwiftST}"
 SAMPLING_ALPHA="${SAMPLING_ALPHA:-0.5}"
 SAMPLING_UNIT="${SAMPLING_UNIT:-lang_pair}"
+CHUNK_SIZE_SECONDS="${CHUNK_SIZE_SECONDS:-2.0}"
 MAX_NUM_FRAMES_PER_BATCH="${MAX_NUM_FRAMES_PER_BATCH:-400000}"
 ROLLOUT_BATCH_SIZE="${ROLLOUT_BATCH_SIZE:-12}"
 GROUP_SIZE="${GROUP_SIZE:-8}"
+ROLLOUT_TEMPERATURE="${ROLLOUT_TEMPERATURE:-0.7}"
+ROLLOUT_TOP_P="${ROLLOUT_TOP_P:-0.95}"
+ROLLOUT_TOP_K="${ROLLOUT_TOP_K:-null}"
+ROLLOUT_REMOVE_INVALID_VALUES="${ROLLOUT_REMOVE_INVALID_VALUES:-true}"
+ROLLOUT_RENORMALIZE_LOGITS="${ROLLOUT_RENORMALIZE_LOGITS:-true}"
 MAX_STEPS="${MAX_STEPS:-20000}"
 UPDATE_EPOCHS="${UPDATE_EPOCHS:-10}"
 LOGPROB_MICRO_BATCH_SIZE="${LOGPROB_MICRO_BATCH_SIZE:-2}"
@@ -195,9 +207,15 @@ set_args=(
   --set "dataset.default_valid_split='dev_st'"
   --set "dataset.sampling_alpha=${SAMPLING_ALPHA}"
   --set "dataset.sampling_unit='${SAMPLING_UNIT}'"
+  --set "rollout.chunk_size_seconds=${CHUNK_SIZE_SECONDS}"
   --set "rollout.batch_size=${ROLLOUT_BATCH_SIZE}"
   --set "rollout.max_source_frames_per_batch=${MAX_NUM_FRAMES_PER_BATCH}"
   --set "rollout.group_size=${GROUP_SIZE}"
+  --set "rollout.temperature=${ROLLOUT_TEMPERATURE}"
+  --set "rollout.top_p=${ROLLOUT_TOP_P}"
+  --set "rollout.top_k=${ROLLOUT_TOP_K}"
+  --set "rollout.remove_invalid_values=${ROLLOUT_REMOVE_INVALID_VALUES}"
+  --set "rollout.renormalize_logits=${ROLLOUT_RENORMALIZE_LOGITS}"
   --set "rollout.max_steps=${MAX_STEPS}"
   --set "reward.scorer='${REWARD_SCORER}'"
   --set "reward.monotonicity_enabled=${USE_MONOTONICITY_REWARD}"
@@ -241,6 +259,7 @@ echo "  checkpoint:    ${checkpoint}"
 echo "  train split:   ${TRAIN_SPLIT}"
 echo "  valid split:   ${VALID_SPLIT}"
 echo "  sampling:      ${SAMPLING_UNIT}, alpha=${SAMPLING_ALPHA}"
+echo "  chunk size:    ${CHUNK_SIZE_SECONDS}s"
 echo "  output dir:    ${OUTPUT_DIR}"
 echo "  resume mode:   ${RESUME_MODE}"
 if [[ -n "${RESUME_FROM}" ]]; then
@@ -261,6 +280,8 @@ fi
 echo "  max frames:    ${MAX_NUM_FRAMES_PER_BATCH}"
 echo "  max utt/step:  ${ROLLOUT_BATCH_SIZE}"
 echo "  group size:    ${GROUP_SIZE}"
+echo "  rollout samp:  temp=${ROLLOUT_TEMPERATURE}, top_p=${ROLLOUT_TOP_P}, top_k=${ROLLOUT_TOP_K}"
+echo "  logit guards:  remove_invalid=${ROLLOUT_REMOVE_INVALID_VALUES}, renorm=${ROLLOUT_RENORMALIZE_LOGITS}"
 echo "  update ep:     ${UPDATE_EPOCHS}"
 echo "  logprob mb:    ${LOGPROB_MICRO_BATCH_SIZE}"
 echo "  reference:     ${USE_REFERENCE_MODEL}"

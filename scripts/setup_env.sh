@@ -10,6 +10,9 @@ SKIP_COMET="${SKIP_COMET:-0}"
 SKIP_OMNISTEVAL="${SKIP_OMNISTEVAL:-0}"
 SKIP_COSYVOICE="${SKIP_COSYVOICE:-0}"
 SKIP_COSYVOICE_MODEL="${SKIP_COSYVOICE_MODEL:-0}"
+SKIP_CLOUDFLARED="${SKIP_CLOUDFLARED:-0}"
+CLOUDFLARED_VERSION="${CLOUDFLARED_VERSION:-latest}"
+CLOUDFLARED_INSTALL_DIR="${CLOUDFLARED_INSTALL_DIR:-${HOME}/.local/bin}"
 
 run_step() {
   local title="$1"
@@ -34,6 +37,72 @@ require_command() {
     echo "Required command not found: ${command_name}" >&2
     exit 1
   fi
+}
+
+install_cloudflared() {
+  local os_name
+  local arch_name
+  local asset_arch
+  local download_url
+  local tmp_file
+  local install_path
+
+  install_path="${CLOUDFLARED_INSTALL_DIR}/cloudflared"
+  if command -v cloudflared >/dev/null 2>&1; then
+    echo "cloudflared already available: $(command -v cloudflared)"
+    cloudflared --version || true
+    return
+  fi
+  if [[ -x "${install_path}" ]]; then
+    echo "cloudflared already installed: ${install_path}"
+    "${install_path}" --version || true
+    case ":${PATH}:" in
+      *":${CLOUDFLARED_INSTALL_DIR}:"*) ;;
+      *) echo "Note: add ${CLOUDFLARED_INSTALL_DIR} to PATH if your shell does not already include it." ;;
+    esac
+    return
+  fi
+
+  os_name="$(uname -s)"
+  arch_name="$(uname -m)"
+  if [[ "${os_name}" != "Linux" ]]; then
+    echo "Automatic cloudflared install currently supports Linux only; found ${os_name}." >&2
+    exit 1
+  fi
+
+  case "${arch_name}" in
+    x86_64|amd64) asset_arch="amd64" ;;
+    aarch64|arm64) asset_arch="arm64" ;;
+    *)
+      echo "Unsupported cloudflared architecture: ${arch_name}" >&2
+      exit 1
+      ;;
+  esac
+
+  require_command curl
+  require_command install
+
+  mkdir -p "${CLOUDFLARED_INSTALL_DIR}"
+  tmp_file="$(mktemp /tmp/cloudflared.XXXXXX)"
+  if [[ "${CLOUDFLARED_VERSION}" == "latest" ]]; then
+    download_url="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${asset_arch}"
+  else
+    download_url="https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-${asset_arch}"
+  fi
+
+  echo "Downloading cloudflared from ${download_url}"
+  curl -L --fail --show-error --progress-bar -o "${tmp_file}" "${download_url}"
+  install -m 0755 "${tmp_file}" "${install_path}"
+  rm -f "${tmp_file}"
+  echo "Installed cloudflared to ${install_path}"
+  "${install_path}" --version
+
+  case ":${PATH}:" in
+    *":${CLOUDFLARED_INSTALL_DIR}:"*) ;;
+    *)
+      echo "Note: add ${CLOUDFLARED_INSTALL_DIR} to PATH if your shell does not already include it."
+      ;;
+  esac
 }
 
 cd "${ROOT_PATH}"
@@ -71,6 +140,12 @@ else
   echo "Skipping OmniSTEval environment setup."
 fi
 
+if ! is_enabled_skip "${SKIP_CLOUDFLARED}"; then
+  run_step "Install cloudflared" install_cloudflared
+else
+  echo "Skipping cloudflared installation."
+fi
+
 if ! is_enabled_skip "${SKIP_COSYVOICE}"; then
   run_step "Set up CosyVoice environment" bash scripts/setup_cosyvoice_env.sh
 
@@ -88,4 +163,6 @@ echo "Environment setup complete."
 echo "Useful overrides:"
 echo "  PYTHON_VERSION=3.10 bash scripts/setup_env.sh"
 echo "  SKIP_COSYVOICE_MODEL=1 bash scripts/setup_env.sh"
+echo "  SKIP_CLOUDFLARED=1 bash scripts/setup_env.sh"
+echo "  CLOUDFLARED_VERSION=2026.6.1 bash scripts/setup_env.sh"
 echo "  SKIP_COMET=1 SKIP_OMNISTEVAL=1 SKIP_COSYVOICE=1 bash scripts/setup_env.sh"

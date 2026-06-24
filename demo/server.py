@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import functools
+import io
 import json
 import logging
 import multiprocessing as mp
@@ -13,6 +14,7 @@ import tempfile
 import threading
 import time
 import traceback
+import unicodedata
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -245,6 +247,73 @@ def _encode_tts_chunk(chunk: AudioChunk, *, stream_id: int | None = None, chunk_
     if chunk_index is not None:
         payload["tts_chunk_index"] = chunk_index
     return payload
+
+
+TTS_AUDIO_FRAME_VERSION = 1
+
+
+def _audio_samples_to_pcm16(samples: np.ndarray) -> np.ndarray:
+    if samples.dtype == np.int16:
+        return np.ascontiguousarray(samples)
+    if np.issubdtype(samples.dtype, np.floating):
+        clipped = np.clip(samples.astype(np.float32, copy=False), -1.0, 1.0)
+        return np.ascontiguousarray((clipped * 32767.0).astype(np.int16))
+    if samples.dtype == np.uint8:
+        normalized = (samples.astype(np.float32) - 128.0) / 128.0
+        return np.ascontiguousarray((np.clip(normalized, -1.0, 1.0) * 32767.0).astype(np.int16))
+    if np.issubdtype(samples.dtype, np.integer):
+        info = np.iinfo(samples.dtype)
+        scale = float(max(abs(info.min), info.max))
+        normalized = samples.astype(np.float32) / scale
+        return np.ascontiguousarray((np.clip(normalized, -1.0, 1.0) * 32767.0).astype(np.int16))
+    raise ValueError(f"Unsupported TTS WAV sample dtype: {samples.dtype}")
+
+
+def decode_tts_wav_to_mono_pcm16(wav_bytes: bytes) -> tuple[int, np.ndarray]:
+    sample_rate, samples = wavfile.read(io.BytesIO(wav_bytes))
+    if samples.ndim > 1:
+        samples = samples.astype(np.float32).mean(axis=1)
+    pcm16 = _audio_samples_to_pcm16(samples)
+    return int(sample_rate), np.ascontiguousarray(pcm16.reshape(-1))
+
+
+def pack_tts_audio_frame(header: dict, payload: bytes) -> bytes:
+    header_bytes = json.dumps(header, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return len(header_bytes).to_bytes(4, "little") + header_bytes + payload
+
+
+def encode_tts_audio_frames(
+    wav_bytes: bytes,
+    *,
+    text: str,
+    sequence_id: int,
+    frame_ms: int,
+) -> list[bytes]:
+    sample_rate, pcm16 = decode_tts_wav_to_mono_pcm16(wav_bytes)
+    if pcm16.size == 0:
+        return []
+    normalized_frame_ms = max(1, int(frame_ms))
+    frame_samples = max(1, int(round(sample_rate * normalized_frame_ms / 1000.0)))
+    frames: list[bytes] = []
+    total_frames = int(np.ceil(pcm16.size / frame_samples))
+    for frame_index in range(total_frames):
+        start = frame_index * frame_samples
+        end = min(start + frame_samples, pcm16.size)
+        frame_pcm = np.ascontiguousarray(pcm16[start:end].astype("<i2", copy=False))
+        header = {
+            "type": "tts_audio_frame",
+            "version": TTS_AUDIO_FRAME_VERSION,
+            "sample_rate": sample_rate,
+            "channels": 1,
+            "encoding": "pcm_s16le",
+            "sequence_id": sequence_id,
+            "frame_index": frame_index,
+            "is_final": frame_index == total_frames - 1,
+            "text": text,
+            "frame_ms": normalized_frame_ms,
+        }
+        frames.append(pack_tts_audio_frame(header, frame_pcm.tobytes()))
+    return frames
 
 
 def _tts_consumer_process(config_payload: dict, root_dir_text: str, text_queue, audio_queue, control_queue) -> None:
@@ -497,12 +566,12 @@ class TTSAudioWebSocketServer:
         self._stop_future = None
         self._connections = {}
 
-    async def send_audio(self, session_id: str | None, wav_bytes: bytes) -> bool:
+    async def send_audio_frame(self, session_id: str | None, frame_bytes: bytes) -> bool:
         loop = self._loop
-        if loop is None or not session_id or not wav_bytes:
+        if loop is None or not session_id or not frame_bytes:
             return False
         future = asyncio.run_coroutine_threadsafe(
-            self._send_audio(session_id, wav_bytes),
+            self._send_audio_frame(session_id, frame_bytes),
             loop,
         )
         return await asyncio.wrap_future(future)
@@ -579,12 +648,12 @@ class TTSAudioWebSocketServer:
         if self._connections.get(session_id) is websocket:
             self._connections.pop(session_id, None)
 
-    async def _send_audio(self, session_id: str, wav_bytes: bytes) -> bool:
+    async def _send_audio_frame(self, session_id: str, frame_bytes: bytes) -> bool:
         websocket = self._connections.get(session_id)
         if websocket is None:
             return False
         try:
-            await websocket.send(wav_bytes)
+            await websocket.send(frame_bytes)
             return True
         except websockets.exceptions.ConnectionClosed:
             await self._unregister(session_id, websocket)
@@ -647,6 +716,8 @@ class ClientTTSCoordinator:
         self.target_lang: str | None = None
         self.text_tracker = TTSTextTracker()
         self.pending_tts_text = ""
+        self.flush_min_units = int(getattr(tts_config, "flush_min_units", 4))
+        self.audio_frame_ms = int(getattr(tts_config, "audio_frame_ms", 200))
         self.speaker_id = self.default_speaker_id
         self.config_prompt_wav: Path | None = None
         self.config_prompt_text: str = ""
@@ -654,6 +725,7 @@ class ClientTTSCoordinator:
         self.audio_registry = audio_registry
         self.tts_session_id: str | None = None
         self.audio_sender_task: asyncio.Task | None = None
+        self._tts_audio_sequence_id = 0
         self._select_speaker(self.default_speaker_id)
 
     async def configure(self, metadata: dict) -> None:
@@ -696,12 +768,12 @@ class ClientTTSCoordinator:
         if not text.strip():
             return
 
+        self.pending_tts_text += text
         if not self.prompt_ready.is_set():
-            self.pending_tts_text += text
             return
 
         await self._ensure_tts_worker_if_ready()
-        self._enqueue_tts_text(text)
+        await self.flush_pending_if_ready()
 
     def accept_audio(
         self,
@@ -721,11 +793,11 @@ class ClientTTSCoordinator:
             return True
         return False
 
-    async def flush_pending_if_ready(self) -> None:
+    async def flush_pending_if_ready(self, *, force: bool = False) -> None:
         if not self.enabled or not self.prompt_ready.is_set() or not self._has_active_prompt():
             return
         await self._ensure_tts_worker_if_ready()
-        if self.pending_tts_text.strip():
+        if self.pending_tts_text.strip() and (force or self._should_flush_tts_text(self.pending_tts_text)):
             self._enqueue_tts_text(self.pending_tts_text)
             self.pending_tts_text = ""
 
@@ -744,7 +816,7 @@ class ClientTTSCoordinator:
             return
         if not self.prompt_ready.is_set() and self._has_active_prompt():
             self.prompt_ready.set()
-        await self.flush_pending_if_ready()
+        await self.flush_pending_if_ready(force=True)
 
     async def close(self) -> None:
         self.prompt_recorder.clear()
@@ -803,10 +875,77 @@ class ClientTTSCoordinator:
                     continue
                 if item.get("type") == "audio" and item.get("wav_bytes"):
                     wav_bytes = bytes(item.get("wav_bytes") or b"")
-                    if self.audio_registry is not None:
-                        await self.audio_registry.send_audio(self.tts_session_id, wav_bytes)
+                    text = str(item.get("text") or "")
+                    self._tts_audio_sequence_id += 1
+                    sequence_id = self._tts_audio_sequence_id
+                    try:
+                        frames = encode_tts_audio_frames(
+                            wav_bytes,
+                            text=text,
+                            sequence_id=sequence_id,
+                            frame_ms=self.audio_frame_ms,
+                        )
+                    except Exception as exc:
+                        LOGGER.warning("Failed to encode TTS audio frames: %s", exc)
+                        METRICS_LOGGER.info(json.dumps({
+                            "tts_audio_dropped": {
+                                "id": self.client_id,
+                                "tts_session_id": self.tts_session_id,
+                                "reason": "frame_encode_error",
+                                "sequence_id": sequence_id,
+                                "audio_bytes": len(wav_bytes),
+                            }
+                        }))
+                        continue
+
+                    if not frames:
+                        continue
+
+                    if self.audio_registry is None or not self.tts_session_id:
+                        self._log_tts_audio_drop(
+                            reason="no_audio_websocket",
+                            sequence_id=sequence_id,
+                            audio_bytes=len(wav_bytes),
+                            dropped_frames=len(frames),
+                        )
+                        continue
+
+                    for frame_index, frame_bytes in enumerate(frames):
+                        sent = await self.audio_registry.send_audio_frame(self.tts_session_id, frame_bytes)
+                        if not sent:
+                            self._log_tts_audio_drop(
+                                reason="audio_websocket_not_connected",
+                                sequence_id=sequence_id,
+                                audio_bytes=len(wav_bytes),
+                                dropped_frames=len(frames) - frame_index,
+                            )
+                            break
         except websockets.exceptions.ConnectionClosed:
             return
+
+    def _log_tts_audio_drop(
+        self,
+        *,
+        reason: str,
+        sequence_id: int,
+        audio_bytes: int,
+        dropped_frames: int,
+    ) -> None:
+        LOGGER.warning(
+            "Dropping TTS audio because %s for session %s.",
+            reason,
+            self.tts_session_id,
+        )
+        METRICS_LOGGER.info(json.dumps({
+            "tts_audio_dropped": {
+                "id": self.client_id,
+                "tts_session_id": self.tts_session_id,
+                "reason": reason,
+                "sequence_id": sequence_id,
+                "audio_bytes": audio_bytes,
+                "dropped_frames": dropped_frames,
+            }
+        }))
 
     def _update_tts_runtime_context(self) -> None:
         if self.tts_runtime is None:
@@ -902,6 +1041,19 @@ class ClientTTSCoordinator:
 
     def _normalize_tts_text(self, text: str) -> str:
         return _normalize_magictts_chinese_text(text, self.target_lang, self.backend_name)
+
+    def _should_flush_tts_text(self, text: str) -> bool:
+        return self._tts_flush_units(text) >= self.flush_min_units
+
+    def _tts_flush_units(self, text: str) -> int:
+        lang = (self.target_lang or "").lower()
+        if lang == "ja" or lang.startswith("ja-") or lang == "zh" or lang.startswith("zh-"):
+            return sum(
+                1
+                for char in text
+                if not char.isspace() and not unicodedata.category(char).startswith("P")
+            )
+        return len(text.split())
 
 
 class DemoMessageProcessor:
@@ -1224,6 +1376,8 @@ def normalize_tts_config(config: SimpleNamespace | None) -> SimpleNamespace:
         "visible_devices": None,
         "default_speaker": "default",
         "speakers": [],
+        "flush_min_units": 4,
+        "audio_frame_ms": 200,
     }
     backend_defaults = {
         "cosyvoice3": {
@@ -1590,43 +1744,156 @@ async def handle_text_message(
     await tts_coordinator.configure(data)
 
 
-class ConfigHTTPRequestHandler:
-    @staticmethod
-    def make(web_dir: Path, server_config_path: Path, speech_config_path: Path):
-        from http.server import SimpleHTTPRequestHandler
 
-        def load_web_config_bytes() -> bytes:
-            with open(server_config_path, "r", encoding="utf-8") as f:
-                config = yaml.safe_load(f) or {}
-            with open(speech_config_path, "r", encoding="utf-8") as f:
-                speech_config = yaml.safe_load(f) or {}
-            if isinstance(config, dict) and isinstance(speech_config, dict) and "tts" in speech_config:
-                config["tts"] = speech_config["tts"]
-            return yaml.safe_dump(config, sort_keys=False, allow_unicode=True).encode("utf-8")
+class AiohttpWebSocketAdapter:
+    def __init__(self, websocket) -> None:
+        self.websocket = websocket
 
-        class Handler(SimpleHTTPRequestHandler):
-            def __init__(self, *args, **kwargs):
-                super().__init__(*args, directory=str(web_dir), **kwargs)
+    async def send(self, message: str | bytes) -> None:
+        if isinstance(message, bytes):
+            await self.websocket.send_bytes(message)
+        else:
+            await self.websocket.send_str(message)
 
-            def do_GET(self):
-                if self.path.split("?", 1)[0] == "/config.yaml":
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/yaml; charset=utf-8")
-                    self.end_headers()
-                    self.wfile.write(load_web_config_bytes())
-                    return
-                super().do_GET()
+    async def recv(self) -> str | bytes:
+        from aiohttp import WSMsgType
 
-        return Handler
+        message = await self.websocket.receive()
+        if message.type == WSMsgType.TEXT:
+            return message.data
+        if message.type == WSMsgType.BINARY:
+            return message.data
+        raise websockets.exceptions.ConnectionClosed(None, None)
+
+    async def close(self, code: int = 1000, reason: str = "") -> None:
+        await self.websocket.close(code=code, message=reason.encode("utf-8"))
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self) -> str | bytes:
+        from aiohttp import WSMsgType
+
+        message = await self.websocket.receive()
+        if message.type == WSMsgType.TEXT:
+            return message.data
+        if message.type == WSMsgType.BINARY:
+            return message.data
+        raise StopAsyncIteration
 
 
-async def run_http_server(web_dir: Path, server_config_path: Path, speech_config_path: Path, host: str, port: int) -> None:
-    from http.server import ThreadingHTTPServer
+async def run_aiohttp_tts_audio_handler(request, audio_registry: TTSAudioWebSocketServer):
+    from aiohttp import WSMsgType, web
 
-    handler = ConfigHTTPRequestHandler.make(web_dir, server_config_path, speech_config_path)
-    server = ThreadingHTTPServer((host, port), handler)
+    websocket = web.WebSocketResponse(max_msg_size=0)
+    await websocket.prepare(request)
+    adapter = AiohttpWebSocketAdapter(websocket)
+    session_id = None
+    try:
+        message = await websocket.receive(timeout=10.0)
+        if message.type != WSMsgType.TEXT:
+            await websocket.close(code=1003, message=b"Expected JSON registration message")
+            return websocket
+        try:
+            payload = json.loads(message.data)
+        except json.JSONDecodeError:
+            await websocket.close(code=1003, message=b"Invalid JSON registration message")
+            return websocket
+        session_id = str(payload.get("tts_session_id") or "").strip()
+        if not session_id:
+            await websocket.close(code=1008, message=b"Missing tts_session_id")
+            return websocket
+        await audio_registry._register(session_id, adapter)
+        LOGGER.info("TTS audio websocket connected for session %s.", session_id)
+        async for message in websocket:
+            if message.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR):
+                break
+    finally:
+        if session_id is not None:
+            await audio_registry._unregister(session_id, adapter)
+            LOGGER.info("TTS audio websocket disconnected for session %s.", session_id)
+    return websocket
+
+
+async def run_http_server(
+    web_dir: Path,
+    server_config_path: Path,
+    speech_config_path: Path,
+    host: str,
+    port: int,
+    *,
+    websocket_handler_func=None,
+    audio_registry: TTSAudioWebSocketServer | None = None,
+    single_origin_websockets: bool = False,
+    ws_path: str = "/ws",
+    audio_ws_path: str = "/tts-audio",
+    public_url: str = "",
+) -> None:
+    from aiohttp import web
+
+    def load_web_config() -> dict:
+        with open(server_config_path, "r", encoding="utf-8") as f:
+            config = yaml.safe_load(f) or {}
+        with open(speech_config_path, "r", encoding="utf-8") as f:
+            speech_config = yaml.safe_load(f) or {}
+        if isinstance(config, dict) and isinstance(speech_config, dict) and "tts" in speech_config:
+            config["tts"] = speech_config["tts"]
+        if single_origin_websockets:
+            webui = config.setdefault("webui", {})
+            webui["ws_path"] = ws_path
+            webui["audio_ws_path"] = audio_ws_path
+            webui["ws_hostname"] = ""
+            webui["audio_ws_hostname"] = ""
+            webui["ws_port"] = ""
+            webui["audio_ws_port"] = ""
+        return config
+
+    async def config_handler(request):
+        return web.Response(
+            body=yaml.safe_dump(load_web_config(), sort_keys=False, allow_unicode=True).encode("utf-8"),
+            content_type="text/yaml",
+            charset="utf-8",
+        )
+
+    async def index_handler(request):
+        return web.FileResponse(web_dir / "index.html")
+
+    async def websocket_route(request):
+        if websocket_handler_func is None:
+            raise web.HTTPNotFound()
+        websocket = web.WebSocketResponse(max_msg_size=0)
+        await websocket.prepare(request)
+        await websocket_handler_func(AiohttpWebSocketAdapter(websocket))
+        return websocket
+
+    async def tts_audio_route(request):
+        if audio_registry is None:
+            raise web.HTTPNotFound()
+        return await run_aiohttp_tts_audio_handler(request, audio_registry)
+
+    app = web.Application(client_max_size=0)
+    app.router.add_get("/", index_handler)
+    app.router.add_get("/config.yaml", config_handler)
+    if single_origin_websockets:
+        app.router.add_get(ws_path, websocket_route)
+        app.router.add_get(audio_ws_path, tts_audio_route)
+    app.router.add_static("/", path=str(web_dir), show_index=False)
+
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, host, port)
+    await site.start()
     LOGGER.info("Serving demo UI at http://%s:%s from %s", host, port, web_dir)
-    await asyncio.to_thread(server.serve_forever)
+    if single_origin_websockets:
+        LOGGER.info("Serving single-origin websocket paths at %s and %s", ws_path, audio_ws_path)
+    if public_url:
+        LOGGER.info("============================================================")
+        LOGGER.info("Demo public URL: %s", public_url)
+        LOGGER.info("============================================================")
+    try:
+        await asyncio.Future()
+    finally:
+        await runner.cleanup()
 
 
 def reset_metrics_log_file(metrics_config: SimpleNamespace) -> None:
@@ -1648,6 +1915,7 @@ async def main(args: argparse.Namespace) -> None:
     reset_metrics_log_file(getattr(server_config, "metrics", SimpleNamespace(enabled=False)))
     setup_metrics_logger(getattr(server_config, "metrics", SimpleNamespace(enabled=False)))
     tts_config = normalize_tts_config(getattr(speech_config, "tts", getattr(server_config, "tts", None)))
+    _apply_visible_devices(getattr(speech_config, "simulst_visible_devices", None), label="SimulST")
     tts_runtime = None
     if bool(getattr(tts_config, "enabled", False)):
         tts_runtime = TTSRuntime()
@@ -1658,7 +1926,6 @@ async def main(args: argparse.Namespace) -> None:
             str(getattr(speech_config, "target_language", "") or "") or None,
         ))
         LOGGER.info("Started TTS worker in %.3f seconds.", time.time() - start_time)
-    _apply_visible_devices(getattr(speech_config, "simulst_visible_devices", None), label="SimulST")
 
     pool_size = int(getattr(server_config, "pool_size", 1))
     acquire_timeout = float(getattr(server_config, "acquire_timeout", 30))
@@ -1674,6 +1941,10 @@ async def main(args: argparse.Namespace) -> None:
     audio_server = TTSAudioWebSocketServer(audio_ws_host, audio_ws_port)
     http_host = str(getattr(server_config, "http_hostname", getattr(server_config, "hostname", "localhost")))
     http_port = int(getattr(server_config, "http_port", 7860))
+    single_origin_websockets = bool(getattr(server_config, "single_origin_websockets", False))
+    single_origin_ws_path = str(getattr(server_config, "single_origin_ws_path", "/ws"))
+    single_origin_audio_ws_path = str(getattr(server_config, "single_origin_audio_ws_path", "/tts-audio"))
+    demo_public_url = str(getattr(server_config, "demo_public_url", "") or "").strip()
     web_dir = Path(getattr(server_config, "web_directory", DEFAULT_WEB_DIR)).expanduser()
     if not web_dir.is_absolute():
         web_dir = (ROOT_DIR / web_dir).resolve()
@@ -1690,7 +1961,19 @@ async def main(args: argparse.Namespace) -> None:
     try:
         async with serve(handler, ws_host, ws_port, ping_timeout=None, max_size=None):
             await asyncio.gather(
-                run_http_server(web_dir, args.server_config, args.speech_processor_config, http_host, http_port),
+                run_http_server(
+                    web_dir,
+                    args.server_config,
+                    args.speech_processor_config,
+                    http_host,
+                    http_port,
+                    websocket_handler_func=handler,
+                    audio_registry=audio_server,
+                    single_origin_websockets=single_origin_websockets,
+                    ws_path=single_origin_ws_path,
+                    audio_ws_path=single_origin_audio_ws_path,
+                    public_url=demo_public_url,
+                ),
                 asyncio.Future(),
             )
     finally:

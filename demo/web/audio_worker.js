@@ -22,15 +22,6 @@ function clearPlayer() {
   }
 }
 
-function decodeBase64(base64Audio) {
-  const binary = atob(base64Audio);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return bytes.buffer;
-}
-
 function readString(view, offset, length) {
   let text = "";
   for (let index = 0; index < length; index += 1) {
@@ -130,23 +121,95 @@ function resampleLinear(input, sourceRate, targetRate) {
 function decodeWavToPcm(buffer) {
   const wav = parseWav(buffer);
   const pcm = wavToMonoFloat32(wav);
-  return resampleLinear(pcm, wav.sampleRate, targetSampleRate || wav.sampleRate);
+  return {
+    pcm: resampleLinear(pcm, wav.sampleRate, targetSampleRate || wav.sampleRate),
+    sourceSampleRate: wav.sampleRate,
+    sourceSamples: pcm.length,
+    metric: { legacy_wav: true },
+  };
+}
+
+function parseTtsAudioFrame(buffer) {
+  if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 4) return null;
+  const view = new DataView(buffer);
+  const headerLength = view.getUint32(0, true);
+  if (headerLength <= 0 || headerLength > 65536 || 4 + headerLength > buffer.byteLength) {
+    return null;
+  }
+
+  try {
+    const headerBytes = new Uint8Array(buffer, 4, headerLength);
+    const headerText = new TextDecoder("utf-8", { fatal: false }).decode(headerBytes);
+    const header = JSON.parse(headerText);
+    if (
+      header.type !== "tts_audio_frame" ||
+      header.version !== 1 ||
+      header.encoding !== "pcm_s16le" ||
+      header.channels !== 1
+    ) {
+      return null;
+    }
+    return {
+      header,
+      payloadOffset: 4 + headerLength,
+      payloadBytes: buffer.byteLength - 4 - headerLength,
+    };
+  } catch (_error) {
+    return null;
+  }
+}
+
+function pcm16PayloadToFloat32(buffer, offset, byteLength) {
+  const sampleCount = Math.floor(byteLength / 2);
+  const view = new DataView(buffer, offset, sampleCount * 2);
+  const pcm = new Float32Array(sampleCount);
+  for (let index = 0; index < sampleCount; index += 1) {
+    pcm[index] = Math.max(-1, Math.min(1, view.getInt16(index * 2, true) / 32768));
+  }
+  return pcm;
+}
+
+function frameMetricFields(frame, sourceSamples) {
+  const sampleRate = Number(frame.header.sample_rate) || targetSampleRate;
+  return {
+    tts_audio_sequence_id: frame.header.sequence_id,
+    tts_audio_frame_index: frame.header.frame_index,
+    tts_audio_frame_ms: sampleRate > 0 ? sourceSamples * 1000 / sampleRate : frame.header.frame_ms,
+    tts_audio_is_final: Boolean(frame.header.is_final),
+    source_sample_rate: sampleRate,
+  };
+}
+
+function decodeAudioToPcm(buffer) {
+  const frame = parseTtsAudioFrame(buffer);
+  if (frame) {
+    const sourceSampleRate = Number(frame.header.sample_rate) || targetSampleRate;
+    const pcm = pcm16PayloadToFloat32(buffer, frame.payloadOffset, frame.payloadBytes);
+    return {
+      pcm: resampleLinear(pcm, sourceSampleRate, targetSampleRate || sourceSampleRate),
+      sourceSampleRate,
+      sourceSamples: pcm.length,
+      metric: frameMetricFields(frame, pcm.length),
+    };
+  }
+  return decodeWavToPcm(buffer);
 }
 
 function sendPcmToPlayer(buffer) {
   if (!playerPort) return;
   const start = performance.now();
   const inputBytes = buffer.byteLength || 0;
-  const pcm = decodeWavToPcm(buffer);
+  const decoded = decodeAudioToPcm(buffer);
   const decodeMs = performance.now() - start;
   postMetric({
     event: "tts_audio_pcm_queued",
     input_bytes: inputBytes,
-    pcm_samples: pcm.length,
+    pcm_samples: decoded.pcm.length,
     target_sample_rate: targetSampleRate,
     decode_ms: decodeMs,
+    ...decoded.metric,
   });
-  playerPort.postMessage({ type: "pcm", pcm }, [pcm.buffer]);
+  playerPort.postMessage({ type: "pcm", pcm: decoded.pcm }, [decoded.pcm.buffer]);
 }
 
 function connectAudioSocket(url, sessionId) {
@@ -169,9 +232,20 @@ function connectAudioSocket(url, sessionId) {
   socket.onmessage = (event) => {
     try {
       if (event.data instanceof ArrayBuffer) {
+        const frame = parseTtsAudioFrame(event.data);
+        let metric = { legacy_wav: true };
+        if (frame) {
+          const sampleRate = Number(frame.header.sample_rate) || targetSampleRate;
+          metric = frameMetricFields(frame, Math.floor(frame.payloadBytes / 2));
+          metric.tts_audio_frame_ms = sampleRate > 0
+            ? (Math.floor(frame.payloadBytes / 2) * 1000 / sampleRate)
+            : frame.header.frame_ms;
+          metric.legacy_wav = false;
+        }
         postMetric({
           event: "tts_audio_frame_received",
           audio_bytes: event.data.byteLength,
+          ...metric,
         });
         sendPcmToPlayer(event.data);
       }
@@ -192,8 +266,6 @@ self.onmessage = (event) => {
     } else if (message.type === "reset") {
       closeSocket();
       clearPlayer();
-    } else if (message.type === "decode_base64" && message.audio) {
-      sendPcmToPlayer(decodeBase64(message.audio));
     }
   } catch (error) {
     self.postMessage({ type: "error", error: String(error) });
