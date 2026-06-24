@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import base64
 import functools
 import json
 import logging
@@ -810,9 +809,10 @@ class ClientTTSCoordinator:
                     if self.audio_registry is not None:
                         sent = await self.audio_registry.send_audio(self.tts_session_id, wav_bytes)
                     if not sent:
-                        await self.websocket.send(json.dumps({
-                            "tts_audio": base64.b64encode(wav_bytes).decode("ascii"),
-                        }, ensure_ascii=False))
+                        LOGGER.warning(
+                            "Dropping TTS audio because audio websocket is not connected for session %s.",
+                            self.tts_session_id,
+                        )
         except websockets.exceptions.ConnectionClosed:
             return
 
@@ -1612,43 +1612,156 @@ async def handle_text_message(
     await tts_coordinator.configure(data)
 
 
-class ConfigHTTPRequestHandler:
-    @staticmethod
-    def make(web_dir: Path, server_config_path: Path, speech_config_path: Path):
-        from http.server import SimpleHTTPRequestHandler
 
-        def load_web_config_bytes() -> bytes:
-            with open(server_config_path, "r", encoding="utf-8") as f:
-                config = yaml.safe_load(f) or {}
-            with open(speech_config_path, "r", encoding="utf-8") as f:
-                speech_config = yaml.safe_load(f) or {}
-            if isinstance(config, dict) and isinstance(speech_config, dict) and "tts" in speech_config:
-                config["tts"] = speech_config["tts"]
-            return yaml.safe_dump(config, sort_keys=False, allow_unicode=True).encode("utf-8")
+class AiohttpWebSocketAdapter:
+    def __init__(self, websocket) -> None:
+        self.websocket = websocket
 
-        class Handler(SimpleHTTPRequestHandler):
-            def __init__(self, *args, **kwargs):
-                super().__init__(*args, directory=str(web_dir), **kwargs)
+    async def send(self, message: str | bytes) -> None:
+        if isinstance(message, bytes):
+            await self.websocket.send_bytes(message)
+        else:
+            await self.websocket.send_str(message)
 
-            def do_GET(self):
-                if self.path.split("?", 1)[0] == "/config.yaml":
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/yaml; charset=utf-8")
-                    self.end_headers()
-                    self.wfile.write(load_web_config_bytes())
-                    return
-                super().do_GET()
+    async def recv(self) -> str | bytes:
+        from aiohttp import WSMsgType
 
-        return Handler
+        message = await self.websocket.receive()
+        if message.type == WSMsgType.TEXT:
+            return message.data
+        if message.type == WSMsgType.BINARY:
+            return message.data
+        raise websockets.exceptions.ConnectionClosed(None, None)
+
+    async def close(self, code: int = 1000, reason: str = "") -> None:
+        await self.websocket.close(code=code, message=reason.encode("utf-8"))
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self) -> str | bytes:
+        from aiohttp import WSMsgType
+
+        message = await self.websocket.receive()
+        if message.type == WSMsgType.TEXT:
+            return message.data
+        if message.type == WSMsgType.BINARY:
+            return message.data
+        raise StopAsyncIteration
 
 
-async def run_http_server(web_dir: Path, server_config_path: Path, speech_config_path: Path, host: str, port: int) -> None:
-    from http.server import ThreadingHTTPServer
+async def run_aiohttp_tts_audio_handler(request, audio_registry: TTSAudioWebSocketServer):
+    from aiohttp import WSMsgType, web
 
-    handler = ConfigHTTPRequestHandler.make(web_dir, server_config_path, speech_config_path)
-    server = ThreadingHTTPServer((host, port), handler)
+    websocket = web.WebSocketResponse(max_msg_size=0)
+    await websocket.prepare(request)
+    adapter = AiohttpWebSocketAdapter(websocket)
+    session_id = None
+    try:
+        message = await websocket.receive(timeout=10.0)
+        if message.type != WSMsgType.TEXT:
+            await websocket.close(code=1003, message=b"Expected JSON registration message")
+            return websocket
+        try:
+            payload = json.loads(message.data)
+        except json.JSONDecodeError:
+            await websocket.close(code=1003, message=b"Invalid JSON registration message")
+            return websocket
+        session_id = str(payload.get("tts_session_id") or "").strip()
+        if not session_id:
+            await websocket.close(code=1008, message=b"Missing tts_session_id")
+            return websocket
+        await audio_registry._register(session_id, adapter)
+        LOGGER.info("TTS audio websocket connected for session %s.", session_id)
+        async for message in websocket:
+            if message.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR):
+                break
+    finally:
+        if session_id is not None:
+            await audio_registry._unregister(session_id, adapter)
+            LOGGER.info("TTS audio websocket disconnected for session %s.", session_id)
+    return websocket
+
+
+async def run_http_server(
+    web_dir: Path,
+    server_config_path: Path,
+    speech_config_path: Path,
+    host: str,
+    port: int,
+    *,
+    websocket_handler_func=None,
+    audio_registry: TTSAudioWebSocketServer | None = None,
+    single_origin_websockets: bool = False,
+    ws_path: str = "/ws",
+    audio_ws_path: str = "/tts-audio",
+    public_url: str = "",
+) -> None:
+    from aiohttp import web
+
+    def load_web_config() -> dict:
+        with open(server_config_path, "r", encoding="utf-8") as f:
+            config = yaml.safe_load(f) or {}
+        with open(speech_config_path, "r", encoding="utf-8") as f:
+            speech_config = yaml.safe_load(f) or {}
+        if isinstance(config, dict) and isinstance(speech_config, dict) and "tts" in speech_config:
+            config["tts"] = speech_config["tts"]
+        if single_origin_websockets:
+            webui = config.setdefault("webui", {})
+            webui["ws_path"] = ws_path
+            webui["audio_ws_path"] = audio_ws_path
+            webui["ws_hostname"] = ""
+            webui["audio_ws_hostname"] = ""
+            webui["ws_port"] = ""
+            webui["audio_ws_port"] = ""
+        return config
+
+    async def config_handler(request):
+        return web.Response(
+            body=yaml.safe_dump(load_web_config(), sort_keys=False, allow_unicode=True).encode("utf-8"),
+            content_type="text/yaml",
+            charset="utf-8",
+        )
+
+    async def index_handler(request):
+        return web.FileResponse(web_dir / "index.html")
+
+    async def websocket_route(request):
+        if websocket_handler_func is None:
+            raise web.HTTPNotFound()
+        websocket = web.WebSocketResponse(max_msg_size=0)
+        await websocket.prepare(request)
+        await websocket_handler_func(AiohttpWebSocketAdapter(websocket))
+        return websocket
+
+    async def tts_audio_route(request):
+        if audio_registry is None:
+            raise web.HTTPNotFound()
+        return await run_aiohttp_tts_audio_handler(request, audio_registry)
+
+    app = web.Application(client_max_size=0)
+    app.router.add_get("/", index_handler)
+    app.router.add_get("/config.yaml", config_handler)
+    if single_origin_websockets:
+        app.router.add_get(ws_path, websocket_route)
+        app.router.add_get(audio_ws_path, tts_audio_route)
+    app.router.add_static("/", path=str(web_dir), show_index=False)
+
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, host, port)
+    await site.start()
     LOGGER.info("Serving demo UI at http://%s:%s from %s", host, port, web_dir)
-    await asyncio.to_thread(server.serve_forever)
+    if single_origin_websockets:
+        LOGGER.info("Serving single-origin websocket paths at %s and %s", ws_path, audio_ws_path)
+    if public_url:
+        LOGGER.info("============================================================")
+        LOGGER.info("Demo public URL: %s", public_url)
+        LOGGER.info("============================================================")
+    try:
+        await asyncio.Future()
+    finally:
+        await runner.cleanup()
 
 
 def reset_metrics_log_file(metrics_config: SimpleNamespace) -> None:
@@ -1696,6 +1809,10 @@ async def main(args: argparse.Namespace) -> None:
     audio_server = TTSAudioWebSocketServer(audio_ws_host, audio_ws_port)
     http_host = str(getattr(server_config, "http_hostname", getattr(server_config, "hostname", "localhost")))
     http_port = int(getattr(server_config, "http_port", 7860))
+    single_origin_websockets = bool(getattr(server_config, "single_origin_websockets", False))
+    single_origin_ws_path = str(getattr(server_config, "single_origin_ws_path", "/ws"))
+    single_origin_audio_ws_path = str(getattr(server_config, "single_origin_audio_ws_path", "/tts-audio"))
+    demo_public_url = str(getattr(server_config, "demo_public_url", "") or "").strip()
     web_dir = Path(getattr(server_config, "web_directory", DEFAULT_WEB_DIR)).expanduser()
     if not web_dir.is_absolute():
         web_dir = (ROOT_DIR / web_dir).resolve()
@@ -1712,7 +1829,19 @@ async def main(args: argparse.Namespace) -> None:
     try:
         async with serve(handler, ws_host, ws_port, ping_timeout=None, max_size=None):
             await asyncio.gather(
-                run_http_server(web_dir, args.server_config, args.speech_processor_config, http_host, http_port),
+                run_http_server(
+                    web_dir,
+                    args.server_config,
+                    args.speech_processor_config,
+                    http_host,
+                    http_port,
+                    websocket_handler_func=handler,
+                    audio_registry=audio_server,
+                    single_origin_websockets=single_origin_websockets,
+                    ws_path=single_origin_ws_path,
+                    audio_ws_path=single_origin_audio_ws_path,
+                    public_url=demo_public_url,
+                ),
                 asyncio.Future(),
             )
     finally:
