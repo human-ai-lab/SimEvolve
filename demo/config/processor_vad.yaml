@@ -17,13 +17,13 @@ model_config_overrides:
   application_background: "\n\nApplication background: This is a speech delivered by NVIDIA CEO Jensen Huang to the faculty, staff, and students of CMU in 2026."
 checkpoint: checkpoints/multilingual/rl_stream_comet_mono_ngram/best
 vad_threshold: 0.55
-vad_min_silence_duration_ms: 200
-# Clear all processor state after this many seconds of VAD silence; set <=0 to disable.
-vad_clear_silence_seconds: 10.0
+vad_min_silence_duration_ms: 500
 vad_speech_pad_ms: 30
 vad_window_size_samples: 512
 # Defer short VAD tail chunks and merge them into the next speech segment.
 vad_min_flush_chunk_seconds: 0.5
+# Clear all processor state after this many seconds of VAD silence; set <=0 to disable.
+vad_clear_silence_seconds: 10.0
 
 tts:
   common:
