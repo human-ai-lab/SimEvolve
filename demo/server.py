@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import functools
+import io
 import json
 import logging
 import multiprocessing as mp
@@ -246,6 +247,73 @@ def _encode_tts_chunk(chunk: AudioChunk, *, stream_id: int | None = None, chunk_
     if chunk_index is not None:
         payload["tts_chunk_index"] = chunk_index
     return payload
+
+
+TTS_AUDIO_FRAME_VERSION = 1
+
+
+def _audio_samples_to_pcm16(samples: np.ndarray) -> np.ndarray:
+    if samples.dtype == np.int16:
+        return np.ascontiguousarray(samples)
+    if np.issubdtype(samples.dtype, np.floating):
+        clipped = np.clip(samples.astype(np.float32, copy=False), -1.0, 1.0)
+        return np.ascontiguousarray((clipped * 32767.0).astype(np.int16))
+    if samples.dtype == np.uint8:
+        normalized = (samples.astype(np.float32) - 128.0) / 128.0
+        return np.ascontiguousarray((np.clip(normalized, -1.0, 1.0) * 32767.0).astype(np.int16))
+    if np.issubdtype(samples.dtype, np.integer):
+        info = np.iinfo(samples.dtype)
+        scale = float(max(abs(info.min), info.max))
+        normalized = samples.astype(np.float32) / scale
+        return np.ascontiguousarray((np.clip(normalized, -1.0, 1.0) * 32767.0).astype(np.int16))
+    raise ValueError(f"Unsupported TTS WAV sample dtype: {samples.dtype}")
+
+
+def decode_tts_wav_to_mono_pcm16(wav_bytes: bytes) -> tuple[int, np.ndarray]:
+    sample_rate, samples = wavfile.read(io.BytesIO(wav_bytes))
+    if samples.ndim > 1:
+        samples = samples.astype(np.float32).mean(axis=1)
+    pcm16 = _audio_samples_to_pcm16(samples)
+    return int(sample_rate), np.ascontiguousarray(pcm16.reshape(-1))
+
+
+def pack_tts_audio_frame(header: dict, payload: bytes) -> bytes:
+    header_bytes = json.dumps(header, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return len(header_bytes).to_bytes(4, "little") + header_bytes + payload
+
+
+def encode_tts_audio_frames(
+    wav_bytes: bytes,
+    *,
+    text: str,
+    sequence_id: int,
+    frame_ms: int,
+) -> list[bytes]:
+    sample_rate, pcm16 = decode_tts_wav_to_mono_pcm16(wav_bytes)
+    if pcm16.size == 0:
+        return []
+    normalized_frame_ms = max(1, int(frame_ms))
+    frame_samples = max(1, int(round(sample_rate * normalized_frame_ms / 1000.0)))
+    frames: list[bytes] = []
+    total_frames = int(np.ceil(pcm16.size / frame_samples))
+    for frame_index in range(total_frames):
+        start = frame_index * frame_samples
+        end = min(start + frame_samples, pcm16.size)
+        frame_pcm = np.ascontiguousarray(pcm16[start:end].astype("<i2", copy=False))
+        header = {
+            "type": "tts_audio_frame",
+            "version": TTS_AUDIO_FRAME_VERSION,
+            "sample_rate": sample_rate,
+            "channels": 1,
+            "encoding": "pcm_s16le",
+            "sequence_id": sequence_id,
+            "frame_index": frame_index,
+            "is_final": frame_index == total_frames - 1,
+            "text": text,
+            "frame_ms": normalized_frame_ms,
+        }
+        frames.append(pack_tts_audio_frame(header, frame_pcm.tobytes()))
+    return frames
 
 
 def _tts_consumer_process(config_payload: dict, root_dir_text: str, text_queue, audio_queue, control_queue) -> None:
@@ -498,12 +566,12 @@ class TTSAudioWebSocketServer:
         self._stop_future = None
         self._connections = {}
 
-    async def send_audio(self, session_id: str | None, wav_bytes: bytes) -> bool:
+    async def send_audio_frame(self, session_id: str | None, frame_bytes: bytes) -> bool:
         loop = self._loop
-        if loop is None or not session_id or not wav_bytes:
+        if loop is None or not session_id or not frame_bytes:
             return False
         future = asyncio.run_coroutine_threadsafe(
-            self._send_audio(session_id, wav_bytes),
+            self._send_audio_frame(session_id, frame_bytes),
             loop,
         )
         return await asyncio.wrap_future(future)
@@ -580,12 +648,12 @@ class TTSAudioWebSocketServer:
         if self._connections.get(session_id) is websocket:
             self._connections.pop(session_id, None)
 
-    async def _send_audio(self, session_id: str, wav_bytes: bytes) -> bool:
+    async def _send_audio_frame(self, session_id: str, frame_bytes: bytes) -> bool:
         websocket = self._connections.get(session_id)
         if websocket is None:
             return False
         try:
-            await websocket.send(wav_bytes)
+            await websocket.send(frame_bytes)
             return True
         except websockets.exceptions.ConnectionClosed:
             await self._unregister(session_id, websocket)
@@ -649,6 +717,7 @@ class ClientTTSCoordinator:
         self.text_tracker = TTSTextTracker()
         self.pending_tts_text = ""
         self.flush_min_units = int(getattr(tts_config, "flush_min_units", 4))
+        self.audio_frame_ms = int(getattr(tts_config, "audio_frame_ms", 200))
         self.speaker_id = self.default_speaker_id
         self.config_prompt_wav: Path | None = None
         self.config_prompt_text: str = ""
@@ -656,6 +725,7 @@ class ClientTTSCoordinator:
         self.audio_registry = audio_registry
         self.tts_session_id: str | None = None
         self.audio_sender_task: asyncio.Task | None = None
+        self._tts_audio_sequence_id = 0
         self._select_speaker(self.default_speaker_id)
 
     async def configure(self, metadata: dict) -> None:
@@ -805,16 +875,77 @@ class ClientTTSCoordinator:
                     continue
                 if item.get("type") == "audio" and item.get("wav_bytes"):
                     wav_bytes = bytes(item.get("wav_bytes") or b"")
-                    sent = False
-                    if self.audio_registry is not None:
-                        sent = await self.audio_registry.send_audio(self.tts_session_id, wav_bytes)
-                    if not sent:
-                        LOGGER.warning(
-                            "Dropping TTS audio because audio websocket is not connected for session %s.",
-                            self.tts_session_id,
+                    text = str(item.get("text") or "")
+                    self._tts_audio_sequence_id += 1
+                    sequence_id = self._tts_audio_sequence_id
+                    try:
+                        frames = encode_tts_audio_frames(
+                            wav_bytes,
+                            text=text,
+                            sequence_id=sequence_id,
+                            frame_ms=self.audio_frame_ms,
                         )
+                    except Exception as exc:
+                        LOGGER.warning("Failed to encode TTS audio frames: %s", exc)
+                        METRICS_LOGGER.info(json.dumps({
+                            "tts_audio_dropped": {
+                                "id": self.client_id,
+                                "tts_session_id": self.tts_session_id,
+                                "reason": "frame_encode_error",
+                                "sequence_id": sequence_id,
+                                "audio_bytes": len(wav_bytes),
+                            }
+                        }))
+                        continue
+
+                    if not frames:
+                        continue
+
+                    if self.audio_registry is None or not self.tts_session_id:
+                        self._log_tts_audio_drop(
+                            reason="no_audio_websocket",
+                            sequence_id=sequence_id,
+                            audio_bytes=len(wav_bytes),
+                            dropped_frames=len(frames),
+                        )
+                        continue
+
+                    for frame_index, frame_bytes in enumerate(frames):
+                        sent = await self.audio_registry.send_audio_frame(self.tts_session_id, frame_bytes)
+                        if not sent:
+                            self._log_tts_audio_drop(
+                                reason="audio_websocket_not_connected",
+                                sequence_id=sequence_id,
+                                audio_bytes=len(wav_bytes),
+                                dropped_frames=len(frames) - frame_index,
+                            )
+                            break
         except websockets.exceptions.ConnectionClosed:
             return
+
+    def _log_tts_audio_drop(
+        self,
+        *,
+        reason: str,
+        sequence_id: int,
+        audio_bytes: int,
+        dropped_frames: int,
+    ) -> None:
+        LOGGER.warning(
+            "Dropping TTS audio because %s for session %s.",
+            reason,
+            self.tts_session_id,
+        )
+        METRICS_LOGGER.info(json.dumps({
+            "tts_audio_dropped": {
+                "id": self.client_id,
+                "tts_session_id": self.tts_session_id,
+                "reason": reason,
+                "sequence_id": sequence_id,
+                "audio_bytes": audio_bytes,
+                "dropped_frames": dropped_frames,
+            }
+        }))
 
     def _update_tts_runtime_context(self) -> None:
         if self.tts_runtime is None:
@@ -1246,6 +1377,7 @@ def normalize_tts_config(config: SimpleNamespace | None) -> SimpleNamespace:
         "default_speaker": "default",
         "speakers": [],
         "flush_min_units": 4,
+        "audio_frame_ms": 200,
     }
     backend_defaults = {
         "cosyvoice3": {
