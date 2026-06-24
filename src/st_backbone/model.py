@@ -78,6 +78,7 @@ class STModelConfig:
     whisper_model: str = "large-v3"
     llm_path: str = "Qwen/Qwen3-8B"
     prompt_path: Path | None = None
+    application_background: str | None = None
     decode_config_path: Path | None = None
     freeze_encoder: bool = True
     sample_rate: int = 16_000
@@ -682,6 +683,9 @@ class STModel(nn.Module):
         prompts = [copy.deepcopy(self.prompt) for _ in src_langs]
 
         for prompt, src_lang, tgt_lang in zip(prompts, src_langs, tgt_langs):
+            application_background = str(
+                getattr(self.config, "application_background", None) or ""
+            ).strip()
             for message in prompt:
                 content = message["content"]
                 if isinstance(content, list):
@@ -689,6 +693,11 @@ class STModel(nn.Module):
 
                 content = content.replace("<src_lang>", self._lang_name(src_lang))
                 content = content.replace("<tgt_lang>", self._lang_name(tgt_lang))
+                if message.get("role") == "system" and application_background:
+                    background = application_background.replace(
+                        "<src_lang>", self._lang_name(src_lang)
+                    ).replace("<tgt_lang>", self._lang_name(tgt_lang))
+                    content = f"{content}\n{background}" if content else background
                 message["content"] = content
 
         return prompts

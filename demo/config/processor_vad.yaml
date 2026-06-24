@@ -14,6 +14,7 @@ target_language: zh
 model_config: src/st_backbone/config.yaml
 model_config_overrides:
   prompt_path: src/st_backbone/st_prompt.json
+  application_background: "\n\nApplication background: This is a speech delivered by NVIDIA CEO Jensen Huang to the faculty, staff, and students of CMU in 2026."
 checkpoint: checkpoints/multilingual/rl_stream_comet_mono_ngram/best
 vad_threshold: 0.55
 vad_min_silence_duration_ms: 200
