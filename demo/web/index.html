@@ -210,7 +210,6 @@
               window.setTimeout(() => {
                 speechAudioQueue.connect(audioWebsocketUrl(config), ttsSessionId, audioContext).catch((error) => {
                   console.warn("TTS audio setup failed:", error);
-                  speechAudioQueue.reset();
                   reportFrontendMetric({
                     event: "tts_audio_setup_error",
                     error: String(error),

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import functools
 import json
 import logging
@@ -805,8 +806,13 @@ class ClientTTSCoordinator:
                     continue
                 if item.get("type") == "audio" and item.get("wav_bytes"):
                     wav_bytes = bytes(item.get("wav_bytes") or b"")
+                    sent = False
                     if self.audio_registry is not None:
-                        await self.audio_registry.send_audio(self.tts_session_id, wav_bytes)
+                        sent = await self.audio_registry.send_audio(self.tts_session_id, wav_bytes)
+                    if not sent:
+                        await self.websocket.send(json.dumps({
+                            "tts_audio": base64.b64encode(wav_bytes).decode("ascii"),
+                        }, ensure_ascii=False))
         except websockets.exceptions.ConnectionClosed:
             return
 
