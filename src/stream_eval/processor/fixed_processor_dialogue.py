@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import json
 import logging
+import time
 from types import SimpleNamespace
 
 import numpy as np
 import torch
 
+from simulstream.metrics.logger import METRICS_LOGGER
 from simulstream.server.speech_processors import SAMPLE_RATE
 from simulstream.server.speech_processors.incremental_output import (
     IncrementalOutput,
@@ -32,11 +35,19 @@ __all__ = [
 ]
 
 
+def _ends_with_terminal_punctuation(text: str) -> bool:
+    stripped = text.strip().rstrip('\"\'”’）)]】》')
+    return stripped.endswith((".", "!", "?", "。", "！", "？"))
+
+
 class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
     """Chunk-by-chunk SwiftST decoding with dialogue-style KV cache."""
 
     def __init__(self, config: SimpleNamespace) -> None:
         super().__init__(config)
+        self.soft_speech_context_reset_seconds = float(
+            getattr(config, "soft_speech_context_reset_seconds", 15.0)
+        )
         self._uncommitted_num_samples = 0
 
     def _reset_speech_buffer(self) -> None:
@@ -107,6 +118,11 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
         self._record_dialogue_turn_cache(turn_start_len)
         self._uncommitted_num_samples = 0
         self._history.append(text)
+        if self._should_reset_after_punctuated_translation(text):
+            self._reset_dialogue_context(
+                reason="punctuated_translation_after_soft_limit",
+                text_preview=text[:80],
+            )
 
         return IncrementalOutput(
             new_tokens=[text],
@@ -114,3 +130,29 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
             deleted_tokens=[],
             deleted_string="",
         )
+
+    def _should_reset_after_punctuated_translation(self, text: str) -> bool:
+        if self._speech_context_seconds <= self.soft_speech_context_reset_seconds:
+            return False
+        return _ends_with_terminal_punctuation(text)
+
+    def _reset_dialogue_context(self, *, reason: str, **extra: float | int | str) -> None:
+        speech_context_seconds = self._speech_context_seconds
+        kv_cache_len = self._current_kv_cache_len()
+        history_turns = len(self._history)
+        uncommitted_seconds = float(self._uncommitted_num_samples) / SAMPLE_RATE
+        self.clear()
+        payload = {
+            "event": "speech_context_reset",
+            "reason": reason,
+            "speech_context_seconds": speech_context_seconds,
+            "unprocessed_seconds": uncommitted_seconds,
+            "kv_cache_len": kv_cache_len,
+            "history_turns": history_turns,
+            "soft_limit_seconds": self.soft_speech_context_reset_seconds,
+            "hard_limit_seconds": self.max_speech_context_seconds,
+            "timestamp": time.time(),
+        }
+        payload.update(extra)
+        METRICS_LOGGER.info(json.dumps({"st": payload}, ensure_ascii=False))
+

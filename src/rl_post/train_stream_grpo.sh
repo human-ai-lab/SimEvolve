@@ -25,6 +25,7 @@ Optional environment variables:
   MANIFEST_LIST                       Default: <OUTPUT_DIR>/multilingual_sources.tsv
   SAMPLING_ALPHA                      Multilingual sampling alpha. Default: 0.5
   SAMPLING_UNIT                       lang_pair or source. Default: lang_pair
+  CHUNK_SIZE_SECONDS                  Streaming chunk size in seconds. Default: 2.0
   MAX_NUM_FRAMES_PER_BATCH            Dynamic rollout source-frame budget. Default: 200000
   ROLLOUT_BATCH_SIZE                  Max utterances per rollout step. Default: 4
   GROUP_SIZE                          Candidates per utterance. Default: 6
@@ -77,6 +78,7 @@ ST_CONFIG_FILE="${ST_CONFIG_FILE:-${ROOT_PATH}/src/st_backbone/config.yaml}"
 WANDB_PROJECT="${WANDB_PROJECT:-SwiftST}"
 SAMPLING_ALPHA="${SAMPLING_ALPHA:-0.5}"
 SAMPLING_UNIT="${SAMPLING_UNIT:-lang_pair}"
+CHUNK_SIZE_SECONDS="${CHUNK_SIZE_SECONDS:-2.0}"
 MAX_NUM_FRAMES_PER_BATCH="${MAX_NUM_FRAMES_PER_BATCH:-400000}"
 ROLLOUT_BATCH_SIZE="${ROLLOUT_BATCH_SIZE:-12}"
 GROUP_SIZE="${GROUP_SIZE:-8}"
@@ -205,6 +207,7 @@ set_args=(
   --set "dataset.default_valid_split='dev_st'"
   --set "dataset.sampling_alpha=${SAMPLING_ALPHA}"
   --set "dataset.sampling_unit='${SAMPLING_UNIT}'"
+  --set "rollout.chunk_size_seconds=${CHUNK_SIZE_SECONDS}"
   --set "rollout.batch_size=${ROLLOUT_BATCH_SIZE}"
   --set "rollout.max_source_frames_per_batch=${MAX_NUM_FRAMES_PER_BATCH}"
   --set "rollout.group_size=${GROUP_SIZE}"
@@ -256,6 +259,7 @@ echo "  checkpoint:    ${checkpoint}"
 echo "  train split:   ${TRAIN_SPLIT}"
 echo "  valid split:   ${VALID_SPLIT}"
 echo "  sampling:      ${SAMPLING_UNIT}, alpha=${SAMPLING_ALPHA}"
+echo "  chunk size:    ${CHUNK_SIZE_SECONDS}s"
 echo "  output dir:    ${OUTPUT_DIR}"
 echo "  resume mode:   ${RESUME_MODE}"
 if [[ -n "${RESUME_FROM}" ]]; then

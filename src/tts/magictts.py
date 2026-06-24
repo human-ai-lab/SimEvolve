@@ -12,6 +12,7 @@ from scipy.io import wavfile
 
 from .backend import AudioChunk
 from .magictts_compat import patch_magictts_audio_io
+from .magictts_compat import require_magictts_audio_tools
 
 
 LOGGER = logging.getLogger(__name__)
@@ -38,6 +39,8 @@ class MagicTTSBackend:
 
     def warmup(self) -> None:
         self._load_state()
+        self._warmup_text_tokenizer()
+        self._warmup_default_prompts()
 
     def synthesize(
         self,
@@ -126,6 +129,22 @@ class MagicTTSBackend:
         }
         return self._state
 
+    def _warmup_text_tokenizer(self) -> None:
+        self._ensure_imports()
+        try:
+            import jieba
+        except ModuleNotFoundError:
+            return
+        list(jieba.cut("初始化文本分词。"))
+
+    def _warmup_default_prompts(self) -> None:
+        for language in ("zh", "en"):
+            try:
+                self._prompt(language, None, None)
+            except Exception:
+                LOGGER.exception("Failed to warm up Magic-TTS default prompt for %s.", language)
+
+
     def _prompt(
         self,
         language: str,
@@ -199,6 +218,7 @@ class MagicTTSBackend:
         patch_magictts_audio_io()
 
     def _validate_config(self) -> None:
+        require_magictts_audio_tools()
         if not self.magictts_dir.exists():
             raise FileNotFoundError(f"Magic-TTS directory does not exist: {self.magictts_dir}")
         if not self.checkpoint.exists():
