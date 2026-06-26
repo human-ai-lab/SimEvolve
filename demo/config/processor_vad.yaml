@@ -28,7 +28,7 @@ vad_clear_silence_seconds: 10.0
 tts:
   common:
     enabled: false
-    backend: magictts # cosyvoice3 or magictts
+    backend: cosyvoice3 # cosyvoice3 or magictts
     stream: false
     flush_min_units: 0
     audio_frame_ms: 200
@@ -38,10 +38,60 @@ tts:
         label: Default
         prompt_wav: ""
         prompt_text: ""
+      - id: lucy
+        label: Lucy
+        prompts:
+          en:
+            prompt_wav: "src/tts/prompt/en/Lucy.wav"
+            prompt_text: "src/tts/prompt/en/Lucy.txt"
+      - id: akari
+        label: Akari
+        prompts:
+          ja:
+            prompt_wav: "src/tts/prompt/ja/Akari.wav"
+            prompt_text: "src/tts/prompt/ja/Akari.txt"
+      - id: hana
+        label: Hana
+        prompts:
+          ja:
+            prompt_wav: "src/tts/prompt/ja/Hana.wav"
+            prompt_text: "src/tts/prompt/ja/Hana.txt"
+      - id: haruka
+        label: Haruka
+        prompts:
+          ja:
+            prompt_wav: "src/tts/prompt/ja/Haruka.wav"
+            prompt_text: "src/tts/prompt/ja/Haruka.txt"
+      - id: kyosuke
+        label: Kyosuke
+        prompts:
+          ja:
+            prompt_wav: "src/tts/prompt/ja/Kyosuke.wav"
+            prompt_text: "src/tts/prompt/ja/Kyosuke.txt"
+      - id: aemeath
+        label: Aemeath
+        prompts:
+          zh:
+            prompt_wav: "src/tts/prompt/zh/Aemeath.wav"
+            prompt_text: "src/tts/prompt/zh/Aemeath.txt"
+      - id: sam
+        label: Sam
+        prompts:
+          zh:
+            prompt_wav: "src/tts/prompt/zh/Sam.wav"
+            prompt_text: "src/tts/prompt/zh/Sam.txt"
       - id: taffy
         label: Taffy
-        prompt_wav: "src/tts/prompt/Taffy.wav"
-        prompt_text: "src/tts/prompt/Taffy.txt"
+        prompts:
+          zh:
+            prompt_wav: "src/tts/prompt/zh/Taffy.wav"
+            prompt_text: "src/tts/prompt/zh/Taffy.txt"
+      - id: vivian
+        label: Vivian
+        prompts:
+          zh:
+            prompt_wav: "src/tts/prompt/zh/Vivian.wav"
+            prompt_text: "src/tts/prompt/zh/Vivian.txt"
   cosyvoice3:
     prompt_duration_seconds: 3.0
     runtime: subprocess
