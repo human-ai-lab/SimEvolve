@@ -670,6 +670,45 @@ def _resolve_tts_prompt_wav(prompt_wav: str | Path | None) -> Path | None:
     return path
 
 
+def _normalize_speaker_prompts(raw_prompts: object) -> dict[str, SimpleNamespace]:
+    prompts: dict[str, SimpleNamespace] = {}
+    for language, value in _namespace_to_dict(raw_prompts).items():
+        language_id = str(language or "").strip().lower()
+        if not language_id:
+            continue
+        prompt = _namespace_to_dict(value)
+        prompts[language_id] = SimpleNamespace(
+            prompt_wav=str(prompt.get("prompt_wav", "") or ""),
+            prompt_text=str(prompt.get("prompt_text", "") or ""),
+        )
+    return prompts
+
+
+def _speaker_prompt_for_language(speaker: object | None, language: str | None) -> dict[str, str]:
+    if speaker is None:
+        return {"prompt_wav": "", "prompt_text": ""}
+
+    prompt_wav = str(getattr(speaker, "prompt_wav", "") or "")
+    prompt_text = str(getattr(speaker, "prompt_text", "") or "")
+    prompts = _namespace_to_dict(getattr(speaker, "prompts", {}))
+    language_id = str(language or "").strip().lower()
+    language_base = language_id.split("-", 1)[0]
+    candidates = [language_id]
+    if language_base and language_base != language_id:
+        candidates.append(language_base)
+    candidates.append("default")
+
+    for candidate in candidates:
+        if not candidate or candidate not in prompts:
+            continue
+        values = _namespace_to_dict(prompts[candidate])
+        prompt_wav = str(values.get("prompt_wav", "") or "")
+        prompt_text = str(values.get("prompt_text", "") or "")
+        break
+
+    return {"prompt_wav": prompt_wav, "prompt_text": prompt_text}
+
+
 def _startup_tts_config_payload(tts_config: SimpleNamespace, target_lang: str | None) -> dict:
     payload = _plain_config(tts_config)
     speakers = getattr(tts_config, "speakers", []) or []
@@ -678,13 +717,14 @@ def _startup_tts_config_payload(tts_config: SimpleNamespace, target_lang: str | 
     for entry in speakers:
         values = _namespace_to_dict(entry)
         if str(values.get("id", "")).strip() == default_speaker:
-            selected = values
+            selected = entry
             break
     if selected is None and speakers:
-        selected = _namespace_to_dict(speakers[0])
+        selected = speakers[0]
 
-    prompt_wav = _resolve_tts_prompt_wav((selected or {}).get("prompt_wav", ""))
-    prompt_text = str((selected or {}).get("prompt_text", "") or "").strip()
+    prompt_values = _speaker_prompt_for_language(selected, target_lang)
+    prompt_wav = _resolve_tts_prompt_wav(prompt_values.get("prompt_wav", ""))
+    prompt_text = str(prompt_values.get("prompt_text", "") or "").strip()
     payload["target_lang"] = target_lang
     payload["active_prompt_wav"] = str(prompt_wav) if prompt_wav is not None else None
     payload["active_prompt_text"] = prompt_text or None
@@ -731,6 +771,7 @@ class ClientTTSCoordinator:
     async def configure(self, metadata: dict) -> None:
         if "target_lang" in metadata:
             self.target_lang = metadata["target_lang"]
+            self._refresh_selected_speaker_prompt()
         if "tts_session_id" in metadata:
             session_id = str(metadata.get("tts_session_id") or "").strip()
             self.tts_session_id = session_id or None
@@ -977,6 +1018,7 @@ class ClientTTSCoordinator:
                 label=str(values.get("label", speaker_id)),
                 prompt_wav=str(values.get("prompt_wav", "") or ""),
                 prompt_text=str(values.get("prompt_text", "") or ""),
+                prompts=_normalize_speaker_prompts(values.get("prompts", {})),
             )
         if speakers:
             return speakers
@@ -1008,8 +1050,13 @@ class ClientTTSCoordinator:
         speaker_id = str(requested_speaker or "").strip() or self.default_speaker_id
         speaker = self.speakers.get(speaker_id) or self.speakers.get(self.default_speaker_id) or self.speakers["default"]
         self.speaker_id = str(speaker.id)
-        self.config_prompt_wav = self._resolve_prompt_wav(getattr(speaker, "prompt_wav", ""))
-        self.config_prompt_text = str(getattr(speaker, "prompt_text", "") or "").strip()
+        self._refresh_selected_speaker_prompt()
+
+    def _refresh_selected_speaker_prompt(self) -> None:
+        speaker = self.speakers.get(self.speaker_id) or self.speakers.get(self.default_speaker_id) or self.speakers["default"]
+        prompt_values = _speaker_prompt_for_language(speaker, self.target_lang)
+        self.config_prompt_wav = self._resolve_prompt_wav(prompt_values.get("prompt_wav", ""))
+        self.config_prompt_text = str(prompt_values.get("prompt_text", "") or "").strip()
         self.prompt_ready.clear()
         if self.config_prompt_wav is not None or self.backend_name == "magictts":
             self.prompt_ready.set()
@@ -1441,7 +1488,13 @@ def _normalize_tts_speakers(values: dict) -> list[SimpleNamespace]:
     speakers: list[SimpleNamespace] = []
     seen: set[str] = set()
 
-    def add_speaker(speaker_id: str, label: str, prompt_wav: str = "", prompt_text: str = "") -> None:
+    def add_speaker(
+        speaker_id: str,
+        label: str,
+        prompt_wav: str = "",
+        prompt_text: str = "",
+        prompts: object = None,
+    ) -> None:
         speaker_id = str(speaker_id).strip()
         if not speaker_id or speaker_id in seen:
             return
@@ -1451,6 +1504,7 @@ def _normalize_tts_speakers(values: dict) -> list[SimpleNamespace]:
             label=str(label or speaker_id),
             prompt_wav=str(prompt_wav or ""),
             prompt_text=str(prompt_text or ""),
+            prompts=_normalize_speaker_prompts(prompts),
         ))
 
     if isinstance(raw_entries, list):
@@ -1461,6 +1515,7 @@ def _normalize_tts_speakers(values: dict) -> list[SimpleNamespace]:
                 item.get("label", item.get("id", "")),
                 item.get("prompt_wav", ""),
                 item.get("prompt_text", ""),
+                item.get("prompts", {}),
             )
 
     if not speakers:

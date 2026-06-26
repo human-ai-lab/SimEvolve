@@ -132,10 +132,15 @@
     let isStarting = false;
     let isStopping = false;
     let ttsAvailable = false;
+    let ttsSpeakers = [];
+    let defaultTtsSpeaker = "default";
 
     startBtn.disabled = true;
     srcLanguageSelect.addEventListener("change", applyLanguagePairRules);
-    tgtLanguageSelect.addEventListener("change", updateStartAvailability);
+    tgtLanguageSelect.addEventListener("change", () => {
+      updateVoiceOptions();
+      updateStartAvailability();
+    });
 
     configLoader.then((config) => {
       const webui = config.webui || {};
@@ -605,8 +610,19 @@
     }
 
     function fillVoices(ttsCommon, ttsConfig) {
-      const speakers = normalizeTtsSpeakers(ttsCommon, ttsConfig);
-      const defaultSpeaker = String(ttsCommon.default_speaker || "default");
+      ttsSpeakers = normalizeTtsSpeakers(ttsCommon, ttsConfig);
+      defaultTtsSpeaker = String(ttsCommon.default_speaker || "default");
+      updateVoiceOptions();
+    }
+
+    function updateVoiceOptions() {
+      const previousSpeaker = voiceSelect.value;
+      const targetLanguage = String(tgtLanguageSelect.value || "").toLowerCase();
+      const visibleSpeakers = ttsSpeakers.filter((speaker) => {
+        if (!speaker.languages.length || !targetLanguage) return true;
+        return speaker.languages.includes(targetLanguage);
+      });
+      const speakers = visibleSpeakers.length ? visibleSpeakers : ttsSpeakers;
       voiceSelect.textContent = "";
 
       speakers.forEach((speaker) => {
@@ -616,17 +632,24 @@
         voiceSelect.append(option);
       });
 
-      const hasDefault = speakers.some((speaker) => speaker.id === defaultSpeaker);
-      voiceSelect.value = hasDefault ? defaultSpeaker : (speakers[0]?.id || "default");
+      const hasPrevious = speakers.some((speaker) => speaker.id === previousSpeaker);
+      const hasDefault = speakers.some((speaker) => speaker.id === defaultTtsSpeaker);
+      voiceSelect.value = hasPrevious
+        ? previousSpeaker
+        : (hasDefault ? defaultTtsSpeaker : (speakers[0]?.id || "default"));
     }
 
     function normalizeTtsSpeakers(ttsCommon, ttsConfig) {
       const configured = Array.isArray(ttsCommon.speakers) ? ttsCommon.speakers : [];
       const speakers = configured
-        .map((speaker) => ({
-          id: String(speaker.id || "").trim(),
-          label: String(speaker.label || speaker.id || "").trim(),
-        }))
+        .map((speaker) => {
+          const prompts = speaker.prompts && typeof speaker.prompts === "object" ? speaker.prompts : {};
+          return {
+            id: String(speaker.id || "").trim(),
+            label: String(speaker.label || speaker.id || "").trim(),
+            languages: Object.keys(prompts).map((language) => String(language).toLowerCase()),
+          };
+        })
         .filter((speaker) => speaker.id);
 
       if (speakers.length > 0) {
@@ -635,10 +658,10 @@
 
       const legacyPrompt = ttsCommon.prompt_wav || ttsConfig.prompt_wav || ttsCommon.prompt_text || ttsConfig.prompt_text;
       if (legacyPrompt) {
-        return [{ id: "configured", label: "Configured Voice" }];
+        return [{ id: "configured", label: "Configured Voice", languages: [] }];
       }
 
-      return [{ id: "default", label: "Default" }];
+      return [{ id: "default", label: "Default", languages: [] }];
     }
 
     function selectedTtsSpeaker() {
