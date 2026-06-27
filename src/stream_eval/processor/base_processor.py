@@ -66,6 +66,11 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
         if cls._model is not None:
             return
 
+        if bool(getattr(config, "llm_raw_kv_cache", False)):
+            from st_backbone.patch.qwen3_raw_kv import patch_qwen3_raw_kv_cache
+
+            patch_qwen3_raw_kv_cache()
+
         model_config = _load_model_config(Path(config.model_config), config)
         if hasattr(config, "decode"):
             model_config.decode = _make_decode_config(
