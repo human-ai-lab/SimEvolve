@@ -1,14 +1,11 @@
 from __future__ import annotations
 
-import json
 import logging
-import time
 from types import SimpleNamespace
 
 import numpy as np
 import torch
 
-from simulstream.metrics.logger import METRICS_LOGGER
 from simulstream.server.speech_processors import SAMPLE_RATE
 from simulstream.server.speech_processors.incremental_output import (
     IncrementalOutput,
@@ -24,6 +21,9 @@ from stream_eval.processor.base_processor import (
 )
 
 logger = logging.getLogger(__name__)
+_CJK_LANGUAGES = {"ja", "ko", "zh", "zh-cn", "zh-tw"}
+_DIALOGUE_REPETITION_NGRAM = 4
+_DIALOGUE_REPETITION_RATIO_THRESHOLD = 0.7
 
 __all__ = [
     "SwiftSTChunkProcessor",
@@ -49,10 +49,12 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
             getattr(config, "soft_speech_context_reset_seconds", 15.0)
         )
         self._uncommitted_num_samples = 0
+        self._previous_turn_repetition_suspect = False
 
     def _reset_speech_buffer(self) -> None:
         super()._reset_speech_buffer()
         self._uncommitted_num_samples = 0
+        self._previous_turn_repetition_suspect = False
 
     @torch.no_grad()
     def process_chunk(self, waveform: np.float32) -> IncrementalOutput:
@@ -113,10 +115,18 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
         )
         if not text:
             return _empty_output()
+        if self._has_dialogue_ngram_repetition(text):
+            logger.debug(
+                "Dropping SwiftST dialogue turn due to repeated %d-gram: %r",
+                _DIALOGUE_REPETITION_NGRAM,
+                text[:80],
+            )
+            return _empty_output()
 
         self._stream_state = candidate_state
         self._record_dialogue_turn_cache(turn_start_len)
         self._uncommitted_num_samples = 0
+        self._update_dialogue_repetition_suspect(text)
         self._history.append(text)
         if self._should_reset_after_punctuated_translation(text):
             self._reset_dialogue_context(
@@ -131,6 +141,41 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
             deleted_string="",
         )
 
+    def _has_dialogue_ngram_repetition(self, text: str) -> bool:
+        repeat_ratio = self._previous_turn_repeat_ratio(text)
+        return (
+            repeat_ratio >= _DIALOGUE_REPETITION_RATIO_THRESHOLD
+            and self._previous_turn_repetition_suspect
+        )
+
+    def _update_dialogue_repetition_suspect(self, text: str) -> None:
+        self._previous_turn_repetition_suspect = (
+            self._previous_turn_repeat_ratio(text)
+            >= _DIALOGUE_REPETITION_RATIO_THRESHOLD
+        )
+
+    def _previous_turn_repeat_ratio(self, text: str) -> float:
+        if not self._history:
+            return 0.0
+
+        current_ngrams = _dialogue_ngrams(
+            text,
+            self.target_language,
+            _DIALOGUE_REPETITION_NGRAM,
+        )
+        if not current_ngrams:
+            return 0.0
+
+        previous_ngrams = _dialogue_ngrams(
+            self._history[-1],
+            self.target_language,
+            _DIALOGUE_REPETITION_NGRAM,
+        )
+        if not previous_ngrams:
+            return 0.0
+
+        return len(current_ngrams & previous_ngrams) / len(current_ngrams)
+
     def _should_reset_after_punctuated_translation(self, text: str) -> bool:
         if self._speech_context_seconds <= self.soft_speech_context_reset_seconds:
             return False
@@ -142,17 +187,31 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
         history_turns = len(self._history)
         uncommitted_seconds = float(self._uncommitted_num_samples) / SAMPLE_RATE
         self.clear()
-        payload = {
-            "event": "speech_context_reset",
-            "reason": reason,
-            "speech_context_seconds": speech_context_seconds,
-            "unprocessed_seconds": uncommitted_seconds,
-            "kv_cache_len": kv_cache_len,
-            "history_turns": history_turns,
-            "soft_limit_seconds": self.soft_speech_context_reset_seconds,
-            "hard_limit_seconds": self.max_speech_context_seconds,
-            "timestamp": time.time(),
-        }
-        payload.update(extra)
-        METRICS_LOGGER.info(json.dumps({"st": payload}, ensure_ascii=False))
+        logger.debug(
+            "Reset SwiftST dialogue context: reason=%s, "
+            "speech_context_seconds=%.3f, unprocessed_seconds=%.3f, "
+            "kv_cache_len=%d, history_turns=%d, extra=%s.",
+            reason,
+            speech_context_seconds,
+            uncommitted_seconds,
+            kv_cache_len,
+            history_turns,
+            extra,
+        )
 
+
+def _dialogue_ngrams(text: str, language: str, n: int) -> set[str | tuple[str, ...]]:
+    if n <= 0:
+        return set()
+
+    language = language.lower()
+    if language in _CJK_LANGUAGES:
+        chars = "".join(text.split())
+        if len(chars) < n:
+            return set()
+        return {chars[index : index + n] for index in range(len(chars) - n + 1)}
+
+    words = text.split()
+    if len(words) < n:
+        return set()
+    return {tuple(words[index : index + n]) for index in range(len(words) - n + 1)}
