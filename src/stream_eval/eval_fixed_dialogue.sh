@@ -14,7 +14,14 @@ Environment overrides:
   # Or set CHUNK_SIZE=1.0 to run one chunk size.
   MAX_SPEECH_CONTEXT_SECONDS=30.0
   SOFT_SPEECH_CONTEXT_RESET_SECONDS=20.0
+  DECODE=beam  # Set DECODE=sample for sampling decoding.
   BEAM_SIZE=4
+  DO_SAMPLE=0
+  TEMPERATURE=0.0
+  TOP_P=null
+  TOP_K=null
+  MAX_NEW_TOKENS=128
+  # DECODE=sample defaults: BEAM_SIZE=1, DO_SAMPLE=1, TEMPERATURE=0.6, TOP_P=0.95, TOP_K=20
   MODEL_CONFIG=src/st_backbone/config.yaml
   INFERENCE_PROMPT=src/st_backbone/st_prompt.json
   BASE_CONFIG=src/stream_eval/config/fixed_processor.yaml
@@ -48,7 +55,28 @@ else
 fi
 max_speech_context_seconds=${MAX_SPEECH_CONTEXT_SECONDS:-30.0}
 soft_speech_context_reset_seconds=${SOFT_SPEECH_CONTEXT_RESET_SECONDS:-20.0}
-beam_size=${BEAM_SIZE:-4}
+decode_mode=${DECODE:-${DECODE_MODE:-${decode:-beam}}}
+case "${decode_mode}" in
+    beam)
+        beam_size=${BEAM_SIZE:-4}
+        do_sample=0
+        temperature=${TEMPERATURE:-0.0}
+        top_p=${TOP_P:-null}
+        top_k=${TOP_K:-null}
+        ;;
+    sample)
+        beam_size=${BEAM_SIZE:-1}
+        do_sample=1
+        temperature=${TEMPERATURE:-0.6}
+        top_p=${TOP_P:-0.95}
+        top_k=${TOP_K:-20}
+        ;;
+    *)
+        echo "Unsupported DECODE mode: ${decode_mode}. Expected beam or sample." >&2
+        exit 2
+        ;;
+esac
+max_new_tokens=${MAX_NEW_TOKENS:-128}
 model_config=${MODEL_CONFIG:-${ROOT_PATH}/src/st_backbone/config.yaml}
 inference_prompt=${INFERENCE_PROMPT:-${ROOT_PATH}/src/st_backbone/st_prompt.json}
 base_config=${BASE_CONFIG:-${SCRIPT_DIR}/config/fixed_processor.yaml}
@@ -108,7 +136,13 @@ export RUNTIME_DEVICE=${runtime_device}
 export CHUNK_SIZE=${chunk_size}
 export MAX_SPEECH_CONTEXT_SECONDS=${max_speech_context_seconds}
 export SOFT_SPEECH_CONTEXT_RESET_SECONDS=${soft_speech_context_reset_seconds}
+export DECODE_MODE=${decode_mode}
 export BEAM_SIZE=${beam_size}
+export DO_SAMPLE=${do_sample}
+export TEMPERATURE=${temperature}
+export TOP_P=${top_p}
+export TOP_K=${top_k}
+export MAX_NEW_TOKENS=${max_new_tokens}
 export MODEL_CONFIG=${model_config}
 export INFERENCE_PROMPT=${inference_prompt}
 export CKPT_PATH=${ckpt_path}
@@ -140,8 +174,17 @@ config["detokenizer_type"] = "simuleval"
 config["latency_unit"] = os.environ["LATENCY_UNIT"]
 decode = dict(config.get("decode") or {})
 decode["beam_num"] = int(os.environ["BEAM_SIZE"])
-decode["do_sample"] = False
-decode["temperature"] = 0.0
+decode["do_sample"] = os.environ["DO_SAMPLE"].lower() in {"1", "true", "yes", "y"}
+decode["temperature"] = float(os.environ["TEMPERATURE"])
+decode["max_new_tokens"] = int(os.environ["MAX_NEW_TOKENS"])
+for env_name, key in (("TOP_P", "top_p"), ("TOP_K", "top_k")):
+    value = os.environ[env_name]
+    if value.lower() in {"", "none", "null"}:
+        decode[key] = None
+    elif key == "top_k":
+        decode[key] = int(value)
+    else:
+        decode[key] = float(value)
 config["decode"] = decode
 
 checkpoint = os.environ.get("CKPT_PATH", "")
@@ -197,6 +240,7 @@ echo "SimulStream SwiftST ${processor_name} evaluation"
 echo "src=${src_lang}, tgt=${tgt_lang}, device=${runtime_device}, chunk=${chunk_size}s"
 echo "max_speech_context=${max_speech_context_seconds}s"
 echo "soft_speech_context_reset=${soft_speech_context_reset_seconds}s"
+echo "decode=${decode_mode}, sample=${do_sample}, beam=${beam_size}, temp=${temperature}, top_p=${top_p}, top_k=${top_k}, max_new=${max_new_tokens}"
 echo "data=${eval_data_path}"
 echo "config=${runtime_config}"
 echo "wav_list=${runtime_wav_list}"
