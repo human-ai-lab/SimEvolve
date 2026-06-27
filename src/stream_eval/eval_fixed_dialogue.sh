@@ -12,8 +12,12 @@ Example:
 Environment overrides:
   CHUNK_SIZES="1.0 1.5 2.0 3.0 4.0 5.0"
   # Or set CHUNK_SIZE=1.0 to run one chunk size.
+  HISTORY_SELECTION_POLICY=soft  # soft | punctuation | fixed | kv
   MAX_SPEECH_CONTEXT_SECONDS=30.0
   SOFT_SPEECH_CONTEXT_RESET_SECONDS=20.0
+  HISTORY_SELECTION_FIXED_WORDS=100
+  KV_SPEECH_CONTEXT_SECONDS=20.0
+  LLM_CONTEXT_TURNS=5
   DECODE=beam  # Set DECODE=sample for sampling decoding.
   BEAM_SIZE=4
   DO_SAMPLE=0
@@ -53,8 +57,29 @@ elif [[ -n "${CHUNK_SIZE:-}" ]]; then
 else
     chunk_sizes=(1.0 1.5 2.0 3.0 4.0 5.0)
 fi
-max_speech_context_seconds=${MAX_SPEECH_CONTEXT_SECONDS:-30.0}
+history_selection_policy=${HISTORY_SELECTION_POLICY:-${HISTORY_POLICY:-soft}}
+history_selection_policy=${(L)history_selection_policy}
 soft_speech_context_reset_seconds=${SOFT_SPEECH_CONTEXT_RESET_SECONDS:-20.0}
+fixed_history_words=${HISTORY_SELECTION_FIXED_WORDS:-${FIXED_HISTORY_WORDS:-100}}
+kv_speech_context_seconds=${KV_SPEECH_CONTEXT_SECONDS:-15.0}
+llm_context_turns=${LLM_CONTEXT_TURNS:-5}
+llm_raw_kv_cache=0
+speech_context_policy=fixed_duration
+case "${history_selection_policy}" in
+    soft|punctuation|fixed)
+        max_speech_context_seconds=${MAX_SPEECH_CONTEXT_SECONDS:-30.0}
+        runtime_llm_context_turns=null
+        ;;
+    kv)
+        max_speech_context_seconds=${kv_speech_context_seconds}
+        llm_raw_kv_cache=1
+        runtime_llm_context_turns=${llm_context_turns}
+        ;;
+    *)
+        echo "Unsupported HISTORY_SELECTION_POLICY: ${history_selection_policy}. Expected soft, punctuation, fixed, or kv." >&2
+        exit 2
+        ;;
+esac
 decode_mode=${DECODE:-${DECODE_MODE:-${decode:-beam}}}
 case "${decode_mode}" in
     beam)
@@ -134,8 +159,13 @@ export SRC_LANG=${src_lang}
 export TGT_LANG=${tgt_lang}
 export RUNTIME_DEVICE=${runtime_device}
 export CHUNK_SIZE=${chunk_size}
+export HISTORY_SELECTION_POLICY=${history_selection_policy}
 export MAX_SPEECH_CONTEXT_SECONDS=${max_speech_context_seconds}
 export SOFT_SPEECH_CONTEXT_RESET_SECONDS=${soft_speech_context_reset_seconds}
+export HISTORY_SELECTION_FIXED_WORDS=${fixed_history_words}
+export SPEECH_CONTEXT_POLICY=${speech_context_policy}
+export LLM_RAW_KV_CACHE=${llm_raw_kv_cache}
+export LLM_CONTEXT_TURNS=${runtime_llm_context_turns}
 export DECODE_MODE=${decode_mode}
 export BEAM_SIZE=${beam_size}
 export DO_SAMPLE=${do_sample}
@@ -164,9 +194,20 @@ config["source_language"] = os.environ["SRC_LANG"]
 config["target_language"] = os.environ["TGT_LANG"]
 config["device"] = os.environ["RUNTIME_DEVICE"]
 config["speech_chunk_size"] = float(os.environ["CHUNK_SIZE"])
+config["history_selection_policy"] = os.environ["HISTORY_SELECTION_POLICY"]
 config["max_speech_context_seconds"] = float(os.environ["MAX_SPEECH_CONTEXT_SECONDS"])
 config["soft_speech_context_reset_seconds"] = float(
     os.environ["SOFT_SPEECH_CONTEXT_RESET_SECONDS"]
+)
+config["fixed_history_words"] = int(os.environ["HISTORY_SELECTION_FIXED_WORDS"])
+config["speech_context_policy"] = os.environ["SPEECH_CONTEXT_POLICY"]
+config["llm_raw_kv_cache"] = os.environ["LLM_RAW_KV_CACHE"].lower() in {
+    "1", "true", "yes", "y"
+}
+llm_context_turns = os.environ["LLM_CONTEXT_TURNS"]
+config["llm_context_turns"] = (
+    None if llm_context_turns.lower() in {"", "none", "null"}
+    else int(llm_context_turns)
 )
 config["model_config"] = os.environ["MODEL_CONFIG"]
 config["model_config_overrides"] = {"prompt_path": os.environ["INFERENCE_PROMPT"]}
@@ -238,8 +279,10 @@ PY
 echo "------------------------------------------------"
 echo "SimulStream SwiftST ${processor_name} evaluation"
 echo "src=${src_lang}, tgt=${tgt_lang}, device=${runtime_device}, chunk=${chunk_size}s"
+echo "history_selection_policy=${history_selection_policy}"
 echo "max_speech_context=${max_speech_context_seconds}s"
 echo "soft_speech_context_reset=${soft_speech_context_reset_seconds}s"
+echo "fixed_history_words=${fixed_history_words}, speech_context_policy=${speech_context_policy}, llm_raw_kv_cache=${llm_raw_kv_cache}, llm_context_turns=${runtime_llm_context_turns}"
 echo "decode=${decode_mode}, sample=${do_sample}, beam=${beam_size}, temp=${temperature}, top_p=${top_p}, top_k=${top_k}, max_new=${max_new_tokens}"
 echo "data=${eval_data_path}"
 echo "config=${runtime_config}"

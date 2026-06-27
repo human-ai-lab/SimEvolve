@@ -68,12 +68,24 @@ class _FakeStreamingModel:
         return ((key, value),)
 
 
-def _processor(fake_model: _FakeStreamingModel) -> SwiftSTChunkProcessor:
+def _processor(fake_model: _FakeStreamingModel, **overrides: Any) -> SwiftSTChunkProcessor:
     processor = SwiftSTChunkProcessor.__new__(SwiftSTChunkProcessor)
-    processor.max_speech_context_seconds = 30.0
-    processor.soft_speech_context_reset_seconds = 10_000.0
+    processor.history_selection_policy = overrides.get("history_selection_policy", "soft")
+    processor.max_speech_context_seconds = overrides.get("max_speech_context_seconds", 30.0)
+    processor.soft_speech_context_reset_seconds = overrides.get(
+        "soft_speech_context_reset_seconds",
+        10_000.0,
+    )
+    processor.fixed_history_words = overrides.get("fixed_history_words", 100)
+    processor.speech_context_policy = overrides.get("speech_context_policy", "fixed_duration")
+    processor.llm_context_turns = overrides.get("llm_context_turns", None)
+    processor._speech_context_chunks = []
+    processor._dialogue_context_seconds = 0.0
+    processor._history_word_count = 0
     processor._uncommitted_num_samples = 0
     processor._previous_turn_repetition_suspect = False
+    processor._system_cache_len = 0
+    processor._turn_cache_boundaries = []
     processor._speech_context_seconds = 0.0
     processor._speech_context_audio = None
     processor._stream_state = None
@@ -139,6 +151,7 @@ def test_repeat_ratio_below_threshold_does_not_start_drop_pattern() -> None:
     assert processor._history == ["观众持续鼓掌", "持续鼓掌的人群", "持续鼓掌的人群"]
     assert processor._current_kv_cache_len() == 14
 
+
 def test_repetition_check_compares_only_previous_committed_turn() -> None:
     fake_model = _FakeStreamingModel(
         [
@@ -159,3 +172,105 @@ def test_repetition_check_compares_only_previous_committed_turn() -> None:
     assert third.new_tokens == ["观众持续鼓掌"]
     assert processor._history == ["观众持续鼓掌", "完全不同内容", "观众持续鼓掌"]
     assert processor._current_kv_cache_len() == 14
+
+
+def test_punctuation_policy_resets_after_terminal_punctuation() -> None:
+    fake_model = _FakeStreamingModel(["第一句。", "第二句"])
+    processor = _processor(
+        fake_model,
+        history_selection_policy="punctuation",
+        soft_speech_context_reset_seconds=10_000.0,
+    )
+    audio = torch.ones(SAMPLE_RATE, dtype=torch.float32).numpy()
+
+    first = processor.process_chunk(audio)
+    second = processor.process_chunk(audio)
+
+    assert first.new_tokens == ["第一句。"]
+    assert second.new_tokens == ["第二句"]
+    assert fake_model.init_calls == 2
+    assert [call["input_cache_len"] for call in fake_model.generate_calls] == [5, 5]
+
+
+def test_fixed_policy_resets_after_target_unit_budget() -> None:
+    fake_model = _FakeStreamingModel(["观众持续鼓掌", "第二句"])
+    processor = _processor(
+        fake_model,
+        history_selection_policy="fixed",
+        fixed_history_words=6,
+    )
+    audio = torch.ones(SAMPLE_RATE, dtype=torch.float32).numpy()
+
+    first = processor.process_chunk(audio)
+    second = processor.process_chunk(audio)
+
+    assert first.new_tokens == ["观众持续鼓掌"]
+    assert second.new_tokens == ["第二句"]
+    assert fake_model.init_calls == 2
+    assert [call["input_cache_len"] for call in fake_model.generate_calls] == [5, 5]
+
+
+def test_kv_policy_resets_speech_without_resetting_llm_cache() -> None:
+    fake_model = _FakeStreamingModel(["第一句", "第二句", "第三句"])
+    processor = _processor(
+        fake_model,
+        history_selection_policy="kv",
+        max_speech_context_seconds=2.0,
+        llm_context_turns=5,
+    )
+    audio = torch.ones(SAMPLE_RATE, dtype=torch.float32).numpy()
+
+    for _ in range(3):
+        processor.process_chunk(audio)
+
+    assert fake_model.init_calls == 1
+    assert [call["src_num_samples"] for call in fake_model.generate_calls] == [
+        SAMPLE_RATE,
+        2 * SAMPLE_RATE,
+        SAMPLE_RATE,
+    ]
+    assert [call["input_cache_len"] for call in fake_model.generate_calls] == [5, 8, 11]
+    assert processor._current_kv_cache_len() == 14
+
+
+def test_kv_policy_does_not_commit_empty_output() -> None:
+    fake_model = _FakeStreamingModel(["", "后续内容"])
+    processor = _processor(
+        fake_model,
+        history_selection_policy="kv",
+        max_speech_context_seconds=15.0,
+        llm_context_turns=5,
+    )
+    audio = torch.ones(SAMPLE_RATE, dtype=torch.float32).numpy()
+
+    empty = processor.process_chunk(audio)
+    committed = processor.process_chunk(audio)
+
+    assert empty.new_tokens == []
+    assert committed.new_tokens == ["后续内容"]
+    assert [call["input_cache_len"] for call in fake_model.generate_calls] == [5, 5]
+    assert [call["current_num_samples"] for call in fake_model.generate_calls] == [
+        SAMPLE_RATE,
+        2 * SAMPLE_RATE,
+    ]
+    assert processor._current_kv_cache_len() == 8
+    assert processor._history == ["后续内容"]
+
+
+def test_kv_policy_trims_dialogue_cache_to_latest_turns() -> None:
+    fake_model = _FakeStreamingModel(["一", "二", "三", "四"])
+    processor = _processor(
+        fake_model,
+        history_selection_policy="kv",
+        max_speech_context_seconds=15.0,
+        llm_context_turns=2,
+    )
+    audio = torch.ones(SAMPLE_RATE, dtype=torch.float32).numpy()
+
+    for _ in range(4):
+        processor.process_chunk(audio)
+
+    assert [call["input_cache_len"] for call in fake_model.generate_calls] == [5, 8, 11, 11]
+    assert processor._current_kv_cache_len() == 11
+    assert processor._turn_cache_boundaries == [(5, 8), (8, 11)]
+    assert processor._history == ["三", "四"]

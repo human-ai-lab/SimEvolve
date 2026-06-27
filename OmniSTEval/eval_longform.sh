@@ -195,7 +195,7 @@ fi
 point_dirs=("${result_dir}"/*(N/))
 if (( ${#point_dirs[@]} == 0 )); then
     echo "No experiment point directories found under: ${result_dir}" >&2
-    echo "Expected direct subdirectories containing one non-empty *.jsonl and one *.processor.yaml." >&2
+    echo "Expected direct subdirectories containing one non-empty *.jsonl and one processor yaml (*.processor.yaml or processor.yaml)." >&2
     exit 1
 fi
 
@@ -211,7 +211,7 @@ fi
 echo
 for point_dir in "${point_dirs[@]}"; do
     jsonl_files=("${point_dir}"/*.jsonl(N.))
-    yaml_files=("${point_dir}"/*.processor.yaml(N.))
+    yaml_files=("${point_dir}"/*.processor.yaml(N.) "${point_dir}"/processor.yaml(N.))
 
     nonempty_jsonl_files=()
     local_file=
@@ -227,7 +227,7 @@ for point_dir in "${point_dirs[@]}"; do
     fi
 
     if (( ${#yaml_files[@]} != 1 )); then
-        echo "Expected exactly one *.processor.yaml in ${point_dir}, found ${#yaml_files[@]}." >&2
+        echo "Expected exactly one processor yaml (*.processor.yaml or processor.yaml) in ${point_dir}, found ${#yaml_files[@]}." >&2
         exit 1
     fi
 
