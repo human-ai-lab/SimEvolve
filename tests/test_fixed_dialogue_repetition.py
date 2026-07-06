@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+
+import numpy as np
 from typing import Any
 
 import torch
@@ -33,6 +35,12 @@ class _FakeStreamingModel:
         self.init_calls += 1
         return StreamingSTState(past_key_values=self._cache(self.system_len))
 
+    def init_speech_encoder_cache_state(self) -> None:
+        return None
+
+    def clear_speech_encoder_cache_state(self, state: object | None) -> None:
+        del state
+
     def generate_streaming_turn(
         self,
         src_token: torch.Tensor,
@@ -42,8 +50,10 @@ class _FakeStreamingModel:
         src_lang: str,
         tgt_lang: str,
         decode_config: object | None,
+        speech_encoder_cache_state: object | None = None,
+        is_final: bool = False,
     ) -> tuple[torch.Tensor, StreamingSTState]:
-        del src_lang, tgt_lang, decode_config
+        del src_lang, tgt_lang, decode_config, speech_encoder_cache_state, is_final
         old_len = int(state.past_key_values[0][0].shape[-2])
         self.generate_calls.append(
             {
@@ -274,3 +284,164 @@ def test_kv_policy_trims_dialogue_cache_to_latest_turns() -> None:
     assert processor._current_kv_cache_len() == 11
     assert processor._turn_cache_boundaries == [(5, 8), (8, 11)]
     assert processor._history == ["三", "四"]
+
+
+
+def test_none_policy_is_supported_by_constructor() -> None:
+    processor = SwiftSTChunkProcessor(SimpleNamespace(history_selection_policy="none"))
+
+    assert processor.history_selection_policy == "none"
+    assert processor.llm_context_turns is None
+
+
+def test_none_policy_does_not_reset_after_punctuation_or_fixed_budget() -> None:
+    fake_model = _FakeStreamingModel(["第一句。", "第二句"])
+    processor = _processor(
+        fake_model,
+        history_selection_policy="none",
+        soft_speech_context_reset_seconds=0.0,
+        fixed_history_words=1,
+    )
+    audio = torch.ones(SAMPLE_RATE, dtype=torch.float32).numpy()
+
+    first = processor.process_chunk(audio)
+    second = processor.process_chunk(audio)
+
+    assert first.new_tokens == ["第一句。"]
+    assert second.new_tokens == ["第二句"]
+    assert fake_model.init_calls == 1
+    assert [call["input_cache_len"] for call in fake_model.generate_calls] == [5, 8]
+
+
+def test_none_policy_clear_resets_between_samples() -> None:
+    fake_model = _FakeStreamingModel(["第一句", "第二句"])
+    processor = _processor(fake_model, history_selection_policy="none")
+    audio = torch.ones(SAMPLE_RATE, dtype=torch.float32).numpy()
+
+    first = processor.process_chunk(audio)
+    processor.clear()
+    second = processor.process_chunk(audio)
+
+    assert first.new_tokens == ["第一句"]
+    assert second.new_tokens == ["第二句"]
+    assert fake_model.init_calls == 2
+    assert [call["input_cache_len"] for call in fake_model.generate_calls] == [5, 5]
+    assert processor._history == ["第二句"]
+
+
+class _FakePolicyProcessor:
+    _model = None
+    _device = torch.device("cpu")
+    _decode_config = None
+    process_outputs: list[str] = []
+    final_outputs: list[str] = []
+    loaded_configs: list[SimpleNamespace] = []
+    instances: list["_FakePolicyProcessor"] = []
+
+    def __init__(self, config: SimpleNamespace) -> None:
+        self.config = config
+        self.process_outputs = list(self.__class__.process_outputs)
+        self.final_outputs = list(self.__class__.final_outputs)
+        self.chunks: list[np.ndarray] = []
+        self.clear_calls = 0
+        self.__class__.instances.append(self)
+
+    @classmethod
+    def load_model(cls, config: SimpleNamespace) -> None:
+        cls.loaded_configs.append(config)
+        cls._model = SimpleNamespace(to=lambda device: None)
+        cls._device = torch.device(config.device)
+
+    def process_chunk(self, waveform: np.ndarray) -> SimpleNamespace:
+        self.chunks.append(waveform)
+        text = self.process_outputs.pop(0) if self.process_outputs else ""
+        return SimpleNamespace(new_string=text)
+
+    def end_of_stream(self) -> SimpleNamespace:
+        text = self.final_outputs.pop(0) if self.final_outputs else ""
+        return SimpleNamespace(new_string=text)
+
+    def clear(self) -> None:
+        self.clear_calls += 1
+
+
+def _policy_args(**overrides: Any) -> SimpleNamespace:
+    values = dict(
+        model_config="model.yaml",
+        checkpoint=None,
+        source_language="en",
+        target_language="zh",
+        prompt_path="prompt.json",
+        history_selection_policy="none",
+        max_speech_context_seconds=30.0,
+        soft_speech_context_reset_seconds=20.0,
+        fixed_history_words=100,
+        speech_context_policy="fixed_duration",
+        llm_context_turns=None,
+        llm_raw_kv_cache=False,
+        beam_size=4,
+        max_new_tokens=128,
+        do_sample=False,
+        temperature=0.0,
+        top_p=None,
+        top_k=None,
+        device="cpu",
+    )
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def test_simuleval_policy_reads_until_processor_outputs(monkeypatch: Any) -> None:
+    from simuleval.agents.actions import ReadAction, WriteAction
+    import simul_eval.fixed_policy as fixed_policy
+
+    _FakePolicyProcessor.process_outputs = [""]
+    _FakePolicyProcessor.final_outputs = []
+    _FakePolicyProcessor.loaded_configs = []
+    _FakePolicyProcessor.instances = []
+    monkeypatch.setattr(fixed_policy, "SwiftSTChunkProcessor", _FakePolicyProcessor)
+    fixed_policy.SwiftSTFixedPolicy._loaded_signature = None
+    policy = fixed_policy.SwiftSTFixedPolicy(_policy_args())
+
+    action = policy.policy(
+        SimpleNamespace(source=[0.0, 0.1], source_finished=False, source_sample_rate=SAMPLE_RATE)
+    )
+
+    assert isinstance(action, ReadAction)
+    assert len(_FakePolicyProcessor.instances[-1].chunks) == 1
+
+    _FakePolicyProcessor.instances[-1].process_outputs.append("你好")
+    action = policy.policy(
+        SimpleNamespace(source=[0.0, 0.1, 0.2], source_finished=False, source_sample_rate=SAMPLE_RATE)
+    )
+
+    assert isinstance(action, WriteAction)
+    assert action.content == "你好"
+    assert action.finished is False
+
+
+def test_simuleval_policy_emits_final_output_and_clears(monkeypatch: Any) -> None:
+    from simuleval.agents.actions import WriteAction
+    import simul_eval.fixed_policy as fixed_policy
+
+    _FakePolicyProcessor.process_outputs = [""]
+    _FakePolicyProcessor.final_outputs = ["最终"]
+    _FakePolicyProcessor.loaded_configs = []
+    _FakePolicyProcessor.instances = []
+    monkeypatch.setattr(fixed_policy, "SwiftSTChunkProcessor", _FakePolicyProcessor)
+    fixed_policy.SwiftSTFixedPolicy._loaded_signature = None
+    policy = fixed_policy.SwiftSTFixedPolicy(_policy_args())
+
+    action = policy.policy(
+        SimpleNamespace(source=[0.0, 0.1], source_finished=True, source_sample_rate=SAMPLE_RATE)
+    )
+
+    assert isinstance(action, WriteAction)
+    assert action.content == "最终"
+    assert action.finished is True
+    assert policy._finished is True
+    assert _FakePolicyProcessor.instances[-1].clear_calls == 1
+
+    policy.reset()
+    assert policy._finished is False
+    assert _FakePolicyProcessor.instances[-1].clear_calls == 2
