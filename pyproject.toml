@@ -19,6 +19,9 @@ dependencies = [
     "simulstream>=0.3.0",
     "mweralign>=1.0.1",
     "simuleval==1.1.4",
+    "whisper-rt-streaming",
+    "pytorch-lightning>=2.5.0",
+    "soundfile>=0.13.0",
     "scipy>=1.15.3",
     "spacy[ja]>=3.8.0",
     "transformers>=4.57.0",
@@ -43,3 +46,4 @@ stream_eval = ["config/*.yaml"]
 [tool.uv.sources]
 magictts = { path = "third_party/MAGIC-TTS", editable = true }
 awesome-align = { path = "third_party/awesome-align", editable = true }
+whisper-rt-streaming = { path = "third_party/WhisperRT-Streaming", editable = true }
