@@ -364,9 +364,9 @@ def _build_full_context_teacher_forcing_sequence(
         pieces.append(system_embeds.squeeze(0))
 
     speech_context: Tensor | None = None
-    speech_cache = None
+    speech_cache = model.init_speech_encoder_cache_state()
     try:
-        for chunk, turn_ids in zip(rollout.chunks, rollout.generated_ids):
+        for chunk_idx, (chunk, turn_ids) in enumerate(zip(rollout.chunks, rollout.generated_ids)):
             chunk = chunk.to(model.device)
             speech_context = chunk if speech_context is None else torch.cat([speech_context, chunk], dim=0)
             speech_embeds = model.forward_adaptor(
@@ -374,6 +374,7 @@ def _build_full_context_teacher_forcing_sequence(
                     [speech_context],
                     int(chunk.numel()),
                     encoder_cache_state=speech_cache,
+                    is_final=chunk_idx == len(rollout.chunks) - 1,
                 )
             )
             turn_embeds = model._streaming_turn_embeds(speech_embeds, src_lang, tgt_lang).squeeze(0)
@@ -442,11 +443,11 @@ def sequence_log_probs(
 
     with torch.no_grad():
         state = model.init_streaming_state(src_lang=src_lang, tgt_lang=tgt_lang)
-        speech_cache = None
+        speech_cache = model.init_speech_encoder_cache_state()
 
     speech_context: Tensor | None = None
     try:
-        for chunk, turn_ids in zip(chunks, generated_ids):
+        for chunk_idx, (chunk, turn_ids) in enumerate(zip(chunks, generated_ids)):
             if turn_ids.numel() == 0:
                 continue
 
@@ -459,6 +460,7 @@ def sequence_log_probs(
                         [speech_context],
                         int(chunk.numel()),
                         encoder_cache_state=speech_cache,
+                        is_final=chunk_idx == len(chunks) - 1,
                     )
                 )
                 turn_embeds = model._streaming_turn_embeds(speech_embeds, src_lang, tgt_lang)
@@ -507,7 +509,7 @@ def _streaming_generate_group_batched(
         generated_ids, hypothesis, chunk_texts = _streaming_generate(model, chunks, src_lang, tgt_lang, decode_cfg, cfg)
         return [(generated_ids, hypothesis, chunk_texts)]
 
-    speech_cache = None
+    speech_cache = model.init_speech_encoder_cache_state()
     system_embeds = _streaming_system_embeds(model, src_lang, tgt_lang)
     turn_history: list[Tensor] = []
     generated_history: list[list[Tensor]] = [[] for _ in range(group_size)]
@@ -515,7 +517,7 @@ def _streaming_generate_group_batched(
     speech_context: Tensor | None = None
 
     try:
-        for chunk in chunks:
+        for chunk_idx, chunk in enumerate(chunks):
             chunk = chunk.to(model.device)
             speech_context = chunk if speech_context is None else torch.cat([speech_context, chunk], dim=0)
             speech_embeds = model.forward_adaptor(
@@ -523,6 +525,7 @@ def _streaming_generate_group_batched(
                     [speech_context],
                     int(chunk.numel()),
                     encoder_cache_state=speech_cache,
+                    is_final=chunk_idx == len(chunks) - 1,
                 )
             )
             turn_embeds = _streaming_turn_embeds_for_speech(model, speech_embeds, src_lang, tgt_lang)
@@ -673,13 +676,13 @@ def _streaming_generate(
     cfg: dict[str, Any],
 ) -> tuple[list[Tensor], str, list[str]]:
     state = model.init_streaming_state(src_lang=src_lang, tgt_lang=tgt_lang)
-    speech_cache = None
+    speech_cache = model.init_speech_encoder_cache_state()
     speech_context: Tensor | None = None
     generated_ids: list[Tensor] = []
     texts: list[str] = []
 
     try:
-        for chunk in chunks:
+        for chunk_idx, chunk in enumerate(chunks):
             chunk = chunk.to(model.device)
             speech_context = chunk if speech_context is None else torch.cat([speech_context, chunk], dim=0)
             ids, state = model.generate_streaming_turn(
@@ -690,6 +693,7 @@ def _streaming_generate(
                 tgt_lang=tgt_lang,
                 decode_config=decode_cfg,
                 speech_encoder_cache_state=speech_cache,
+                is_final=chunk_idx == len(chunks) - 1,
             )
             ids = ids.detach().view(-1).cpu()
             generated_ids.append(ids)
