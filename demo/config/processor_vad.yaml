@@ -16,6 +16,7 @@ model_config_overrides:
   prompt_path: src/st_backbone/st_prompt.json
   application_background: ""
 checkpoint: checkpoints/multilingual/rl_stream_comet_mono_ngram/best
+# checkpoint: checkpoints/multilingual/ja_en/best
 vad_threshold: 0.55
 vad_speech_pad_ms: 30
 vad_window_size_samples: 512
