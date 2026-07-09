@@ -222,6 +222,16 @@ class SimulSenseChunkProcessor(BaseSwiftSTChunkProcessor):
     @classmethod
     def load_model(cls, config: SimpleNamespace) -> None:
         super().load_model(config)
+        if (
+            cls._model is not None
+            and cls._model.config.speech_encoder_backend.lower().replace("-", "_")
+            in {"whisper_rt", "whisperrt"}
+        ):
+            raise RuntimeError(
+                "SimulSense streaming evaluation is not compatible with the "
+                "WhisperRT speech encoder. Train a separate SimulSense "
+                "detector for WhisperRT features before using this processor."
+            )
         if cls._weight_predictor is not None:
             return
 

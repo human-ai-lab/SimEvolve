@@ -30,6 +30,12 @@ Environment overrides:
   BASE_CONFIG=src/stream_eval/config/doa_processor.yaml
   EXP_ROOT=exp_results/stream_results
   PROCESSOR_NAME=SwiftST-DOA-prefix
+  RUN_OMNISTEVAL=1
+  OMNISTEVAL_BIN=OmniSTEval/.venv/bin/omnisteval
+  RUN_COMET=1
+  COMET_MODEL=Unbabel/XCOMET-XL
+  CHAR_LEVEL=auto
+  OFFSET_DELAYS=0
 EOF
 }
 
@@ -88,6 +94,7 @@ model_config=${MODEL_CONFIG:-${ROOT_PATH}/src/st_backbone/config.yaml}
 inference_prompt=${INFERENCE_PROMPT:-${ROOT_PATH}/src/st_backbone/st_prompt.json}
 base_config=${BASE_CONFIG:-${SCRIPT_DIR}/config/doa_processor.yaml}
 exp_root=${EXP_ROOT:-${ROOT_PATH}/exp_results/stream_results}
+run_omnisteval=${RUN_OMNISTEVAL:-1}
 processor_name=${PROCESSOR_NAME:-SwiftST-DOA-prefix}
 
 case "${device_arg}" in
@@ -150,16 +157,15 @@ export MAX_NEW_TOKENS=${max_new_tokens}
 export MODEL_CONFIG=${model_config}
 export INFERENCE_PROMPT=${inference_prompt}
 export SPEECH_ENCODER_BACKEND=${SPEECH_ENCODER_BACKEND:-}
-export WAV2VEC_S_MODEL=${WAV2VEC_S_MODEL:-}
-export WAV2VEC_S_WAIT_BLOCKS=${WAV2VEC_S_WAIT_BLOCKS:-}
-export WAV2VEC_S_MAIN_CONTEXT=${WAV2VEC_S_MAIN_CONTEXT:-}
-export WAV2VEC_S_RIGHT_CONTEXT=${WAV2VEC_S_RIGHT_CONTEXT:-}
+export WHISPER_RT_MODEL=${WHISPER_RT_MODEL:-}
+export WHISPER_RT_CHUNK_SIZE_MS=${WHISPER_RT_CHUNK_SIZE_MS:-}
+export WHISPER_RT_MULTILINGUAL=${WHISPER_RT_MULTILINGUAL:-}
 export CKPT_PATH=${ckpt_path}
 export LATENCY_UNIT=${latency_unit}
 
 run_one_cutoff() {
     local cutoff_frames=$1
-    local out_path=${exp_root}/${src_lang}-${tgt_lang}/${exp_name}/doa_f_${cutoff_frames}
+    local out_path=${exp_root}/${src_lang}-${tgt_lang}/${eval_data_name}/${exp_name}/doa_f_${cutoff_frames}
     local output_name=${exp_name}_doa_f_${cutoff_frames}
     mkdir -p "${out_path}"
 
@@ -211,10 +217,9 @@ config["model_config"] = os.environ["MODEL_CONFIG"]
 model_overrides = {"prompt_path": os.environ["INFERENCE_PROMPT"]}
 for env_name, key, caster in (
     ("SPEECH_ENCODER_BACKEND", "speech_encoder_backend", str),
-    ("WAV2VEC_S_MODEL", "wav2vec_s_model", str),
-    ("WAV2VEC_S_WAIT_BLOCKS", "wav2vec_s_wait_blocks", int),
-    ("WAV2VEC_S_MAIN_CONTEXT", "wav2vec_s_main_context", int),
-    ("WAV2VEC_S_RIGHT_CONTEXT", "wav2vec_s_right_context", int),
+    ("WHISPER_RT_MODEL", "whisper_rt_model", str),
+    ("WHISPER_RT_CHUNK_SIZE_MS", "whisper_rt_chunk_size_ms", int),
+    ("WHISPER_RT_MULTILINGUAL", "whisper_rt_multilingual", lambda value: value.lower() in {"1", "true", "yes", "y"}),
 ):
     value = os.environ.get(env_name, "")
     if value.lower() not in {"", "none", "null"}:
@@ -343,3 +348,12 @@ PY
 for cutoff_frames in "${cutoff_frames_list[@]}"; do
     run_one_cutoff "${cutoff_frames}"
 done
+
+if [[ "${run_omnisteval}" == "1" ]]; then
+    zsh "${SCRIPT_DIR}/run_omnisteval_longform.sh" "${exp_root}/${src_lang}-${tgt_lang}/${eval_data_name}/${exp_name}" "${src_lang}" "${tgt_lang}" "${eval_data_name}" "${device_arg}"
+elif [[ "${run_omnisteval}" != "0" ]]; then
+    echo "Unsupported RUN_OMNISTEVAL=${run_omnisteval}. Use 1 or 0." >&2
+    exit 2
+else
+    echo "OmniSTEval longform skipped (RUN_OMNISTEVAL=${run_omnisteval})."
+fi

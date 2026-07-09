@@ -29,10 +29,16 @@ Environment overrides:
   BASE_CONFIG=src/stream_eval/config/simulsense_processor.yaml
   EXP_ROOT=exp_results/stream_results
   PROCESSOR_NAME=SwiftST-simulsense
+  RUN_OMNISTEVAL=1
+  OMNISTEVAL_BIN=OmniSTEval/.venv/bin/omnisteval
+  RUN_COMET=1
+  COMET_MODEL=Unbabel/XCOMET-XL
+  CHAR_LEVEL=auto
+  OFFSET_DELAYS=0
 
 SimulSense evaluation defaults to a 2.0 second speech chunk; override CHUNK_SIZE to change it.
 The optional exp_name defaults to simulsense and writes final results under:
-  EXP_ROOT/<src>-<tgt>/<exp_name>/thred_<threshold>/
+  EXP_ROOT/<src>-<tgt>/<eval_data_name>/<exp_name>/thred_<threshold>/
 EOF
 }
 
@@ -90,7 +96,16 @@ inference_prompt=${INFERENCE_PROMPT:-${ROOT_PATH}/src/st_backbone/st_prompt.json
 base_config=${BASE_CONFIG:-${SCRIPT_DIR}/config/simulsense_processor.yaml}
 simulsense_path=${SIMULSENSE_PATH:-checkpoints/simulsense}
 exp_root=${EXP_ROOT:-${ROOT_PATH}/exp_results/stream_results}
+run_omnisteval=${RUN_OMNISTEVAL:-1}
 processor_name=${PROCESSOR_NAME:-SwiftST-simulsense}
+
+encoder_backend=${SPEECH_ENCODER_BACKEND:-}
+encoder_backend_norm=${encoder_backend:l}
+encoder_backend_norm=${encoder_backend_norm//-/_}
+if [[ "${encoder_backend_norm}" == "whisper_rt" || "${encoder_backend_norm}" == "whisperrt" ]]; then
+    echo "SimulSense evaluation is not compatible with the WhisperRT speech encoder; it requires a separately trained SimulSense detector for WhisperRT features." >&2
+    exit 2
+fi
 
 case "${device_arg}" in
     cpu|cuda|cuda:*)
@@ -154,13 +169,17 @@ export TOP_K=${top_k}
 export MAX_NEW_TOKENS=${max_new_tokens}
 export MODEL_CONFIG=${model_config}
 export INFERENCE_PROMPT=${inference_prompt}
+export SPEECH_ENCODER_BACKEND=${SPEECH_ENCODER_BACKEND:-}
+export WHISPER_RT_MODEL=${WHISPER_RT_MODEL:-}
+export WHISPER_RT_CHUNK_SIZE_MS=${WHISPER_RT_CHUNK_SIZE_MS:-}
+export WHISPER_RT_MULTILINGUAL=${WHISPER_RT_MULTILINGUAL:-}
 export CKPT_PATH=${ckpt_path}
 export LATENCY_UNIT=${latency_unit}
 export SIMULSENSE_PATH_FOR_CONFIG=${simulsense_path}
 
 run_one_threshold() {
     local threshold=$1
-    local out_path=${exp_root}/${src_lang}-${tgt_lang}/${exp_name}/thred_${threshold}
+    local out_path=${exp_root}/${src_lang}-${tgt_lang}/${eval_data_name}/${exp_name}/thred_${threshold}
     local output_name=${exp_name}_thred_${threshold}
     mkdir -p "${out_path}"
 
@@ -186,7 +205,17 @@ config["soft_speech_context_reset_seconds"] = float(
 )
 config["max_wait_duration"] = float(os.environ["MAX_WAIT_DURATION"])
 config["model_config"] = os.environ["MODEL_CONFIG"]
-config["model_config_overrides"] = {"prompt_path": os.environ["INFERENCE_PROMPT"]}
+model_overrides = {"prompt_path": os.environ["INFERENCE_PROMPT"]}
+for env_name, key, caster in (
+    ("SPEECH_ENCODER_BACKEND", "speech_encoder_backend", str),
+    ("WHISPER_RT_MODEL", "whisper_rt_model", str),
+    ("WHISPER_RT_CHUNK_SIZE_MS", "whisper_rt_chunk_size_ms", int),
+    ("WHISPER_RT_MULTILINGUAL", "whisper_rt_multilingual", lambda value: value.lower() in {"1", "true", "yes", "y"}),
+):
+    value = os.environ.get(env_name, "")
+    if value.lower() not in {"", "none", "null"}:
+        model_overrides[key] = caster(value)
+config["model_config_overrides"] = model_overrides
 config["detokenizer_type"] = "simuleval"
 config["latency_unit"] = os.environ["LATENCY_UNIT"]
 config["simulsense_path"] = os.environ["SIMULSENSE_PATH_FOR_CONFIG"]
@@ -300,3 +329,12 @@ PY
 for threshold in "${thresholds[@]}"; do
     run_one_threshold "${threshold}"
 done
+
+if [[ "${run_omnisteval}" == "1" ]]; then
+    zsh "${SCRIPT_DIR}/run_omnisteval_longform.sh" "${exp_root}/${src_lang}-${tgt_lang}/${eval_data_name}/${exp_name}" "${src_lang}" "${tgt_lang}" "${eval_data_name}" "${device_arg}"
+elif [[ "${run_omnisteval}" != "0" ]]; then
+    echo "Unsupported RUN_OMNISTEVAL=${run_omnisteval}. Use 1 or 0." >&2
+    exit 2
+else
+    echo "OmniSTEval longform skipped (RUN_OMNISTEVAL=${run_omnisteval})."
+fi
