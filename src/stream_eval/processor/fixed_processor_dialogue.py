@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 _CJK_LANGUAGES = {"ja", "ko", "zh", "zh-cn", "zh-tw"}
 _DIALOGUE_REPETITION_NGRAM = 4
 _DIALOGUE_REPETITION_RATIO_THRESHOLD = 0.7
+_INVALID_TRANSLATION_MARKERS = ("[Music]", "[Speaker]", "（音乐）")
 _HISTORY_POLICIES = {"none", "soft", "punctuation", "fixed", "kv"}
 
 __all__ = [
@@ -143,6 +144,9 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
         )
         if not text:
             return _empty_output()
+        if _has_invalid_translation_marker(text):
+            logger.debug("Dropping SwiftST dialogue turn due to invalid marker: %r", text[:80])
+            return _empty_output()
         if self._has_dialogue_ngram_repetition(text):
             logger.debug(
                 "Dropping SwiftST dialogue turn due to repeated %d-gram: %r",
@@ -150,6 +154,8 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
                 text[:80],
             )
             return _empty_output()
+
+        text = _format_committed_translation(text, self.target_language)
 
         self._stream_state = candidate_state
         self._commit_speech_encoder_cache_state(candidate_speech_cache)
@@ -199,8 +205,14 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
             self._model.decode(tokens)[0],
             self.target_language,
         )
-        if not text or self._has_dialogue_ngram_repetition(text):
+        if (
+            not text
+            or _has_invalid_translation_marker(text)
+            or self._has_dialogue_ngram_repetition(text)
+        ):
             return _empty_output()
+
+        text = _format_committed_translation(text, self.target_language)
 
         self._stream_state = candidate_state
         self._commit_speech_encoder_cache_state(candidate_speech_cache)
@@ -452,6 +464,17 @@ def _dialogue_ngrams(text: str, language: str, n: int) -> set[str | tuple[str, .
     if len(words) < n:
         return set()
     return {tuple(words[index : index + n]) for index in range(len(words) - n + 1)}
+
+
+def _has_invalid_translation_marker(text: str) -> bool:
+    return any(marker in text for marker in _INVALID_TRANSLATION_MARKERS)
+
+
+def _format_committed_translation(text: str, target_language: str) -> str:
+    language = target_language.lower()
+    if language == "en" or language.startswith("en-"):
+        return text + " "
+    return text
 
 
 def _count_history_units(text: str, language: str) -> int:

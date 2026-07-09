@@ -12,6 +12,7 @@ from st_backbone.model import StreamingSTState
 from stream_eval.processor.fixed_processor_dialogue import (
     SwiftSTChunkProcessor,
     _dialogue_ngrams,
+    _has_invalid_translation_marker,
 )
 
 
@@ -21,6 +22,13 @@ def test_dialogue_ngrams_use_cjk_char_fourgrams() -> None:
         "众持续鼓",
         "持续鼓掌",
     }
+
+
+def test_invalid_translation_marker_matches_configured_markers() -> None:
+    assert _has_invalid_translation_marker("[Music]")
+    assert _has_invalid_translation_marker("prefix [Speaker] suffix")
+    assert _has_invalid_translation_marker("（音乐）")
+    assert not _has_invalid_translation_marker("normal translation")
 
 
 class _FakeStreamingModel:
@@ -106,6 +114,42 @@ def _processor(fake_model: _FakeStreamingModel, **overrides: Any) -> SwiftSTChun
     processor._device = torch.device("cpu")
     processor._decode_config = None
     return processor
+
+
+def test_invalid_translation_marker_is_not_committed_to_kv_cache() -> None:
+    fake_model = _FakeStreamingModel(
+        [
+            "normalopening",
+            "**[Speaker]****[Speaker]****[Speaker]**",
+            "normalfollowup",
+        ]
+    )
+    processor = _processor(fake_model)
+    audio = torch.ones(SAMPLE_RATE, dtype=torch.float32).numpy()
+
+    first = processor.process_chunk(audio)
+    blocked = processor.process_chunk(audio)
+    third = processor.process_chunk(audio)
+
+    assert first.new_tokens == ["normalopening"]
+    assert blocked.new_tokens == []
+    assert third.new_tokens == ["normalfollowup"]
+    assert processor._history == ["normalopening", "normalfollowup"]
+    assert [call["input_cache_len"] for call in fake_model.generate_calls] == [5, 8, 8]
+    assert processor._current_kv_cache_len() == 11
+
+
+def test_english_chunk_output_appends_trailing_space() -> None:
+    fake_model = _FakeStreamingModel(["hello world"])
+    processor = _processor(fake_model)
+    processor.target_language = "en"
+    audio = torch.ones(SAMPLE_RATE, dtype=torch.float32).numpy()
+
+    output = processor.process_chunk(audio)
+
+    assert output.new_tokens == ["hello world "]
+    assert output.new_string == "hello world "
+    assert processor._history == ["hello world "]
 
 
 def test_repeated_dialogue_fourgram_requires_two_consecutive_suspects() -> None:

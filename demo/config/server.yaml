@@ -29,6 +29,7 @@ webui:
     - en: "English"
   src_supported_langs:
     - en: "English"
+    - ja: "Japanese"
     - es: "Spanish"
     - de: "German"
     - fr: "French"
