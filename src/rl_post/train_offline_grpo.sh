@@ -40,6 +40,11 @@ Optional environment variables:
   MAX_NEW_TOKENS                      Default: 128
   RESUME_MODE                         allow, never, or require. Default: allow
   RESUME_FROM                         Optional checkpoint dir or training_state.pt path. Default: auto
+  SPEECH_ENCODER_BACKEND              Optional: whisper or whisper_rt. Default: ST config value
+  WHISPER_RT_MODEL                    Optional WhisperRT model size/checkpoint. Default: large-v2
+  WHISPER_RT_CHUNK_SIZE_MS            Optional WhisperRT chunk size in milliseconds. Default: 300
+  WHISPER_RT_MULTILINGUAL             Optional WhisperRT multilingual flag. Default: true
+  FREEZE_ENCODER                      Ignored in RL; speech encoder is always frozen
   WANDB_PROJECT                       Default: SwiftST
   WANDB_MODE                          Default: online
 USAGE
@@ -138,6 +143,25 @@ if [[ -n "${xcomet_device}" && "${xcomet_device}" != "none" && "${xcomet_device}
   xcomet_visible_devices="'${xcomet_device}'"
 fi
 
+FREEZE_ENCODER=true
+
+encoder_set_args=()
+if [[ -n "${SPEECH_ENCODER_BACKEND:-}" ]]; then
+  encoder_set_args+=(--set "model.config_overrides.speech_encoder_backend='${SPEECH_ENCODER_BACKEND}'")
+fi
+if [[ -n "${WHISPER_RT_MODEL:-}" ]]; then
+  encoder_set_args+=(--set "model.config_overrides.whisper_rt_model='${WHISPER_RT_MODEL}'")
+fi
+if [[ -n "${WHISPER_RT_CHUNK_SIZE_MS:-}" ]]; then
+  encoder_set_args+=(--set "model.config_overrides.whisper_rt_chunk_size_ms=${WHISPER_RT_CHUNK_SIZE_MS}")
+fi
+if [[ -n "${WHISPER_RT_MULTILINGUAL:-}" ]]; then
+  encoder_set_args+=(--set "model.config_overrides.whisper_rt_multilingual=${WHISPER_RT_MULTILINGUAL}")
+fi
+if [[ -n "${FREEZE_ENCODER:-}" ]]; then
+  encoder_set_args+=(--set "model.config_overrides.freeze_encoder=${FREEZE_ENCODER}")
+fi
+
 set_args=(
   --set "model.config_path='${ST_CONFIG_FILE}'"
   --set "model.device='${device_value}'"
@@ -172,6 +196,7 @@ set_args=(
   --set "wandb.run_name='${wandb_name}'"
   --set "output.dir='${OUTPUT_DIR}'"
   --set "output.resume_mode='${RESUME_MODE}'"
+  "${encoder_set_args[@]}"
 )
 
 if [[ -n "${RESUME_FROM}" ]]; then
@@ -196,6 +221,12 @@ echo "  rl device:     ${rl_device}"
 echo "  xcomet gpu:    ${xcomet_device}"
 echo "  xcomet request:${COMET_REQUEST_SIZE}"
 echo "  max frames:    ${MAX_NUM_FRAMES_PER_BATCH}"
+if [[ -n "${SPEECH_ENCODER_BACKEND:-}" ]]; then
+  echo "  encoder:       ${SPEECH_ENCODER_BACKEND}"
+fi
+if [[ -n "${FREEZE_ENCODER:-}" ]]; then
+  echo "  freeze enc:    ${FREEZE_ENCODER}"
+fi
 echo "  max utt/step:  ${ROLLOUT_BATCH_SIZE}"
 echo "  group size:    ${GROUP_SIZE}"
 echo "  update ep:     ${UPDATE_EPOCHS}"

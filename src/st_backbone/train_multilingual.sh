@@ -26,6 +26,11 @@ Optional environment variables:
   MAX_BLEU_SENTENCES_PER_LANG_PAIR    BLEU cap per language pair. Default: 1000
   VALIDATE_CHECKPOINT_EVERY_N_STEPS   Validation/checkpoint interval. Default: 2000
   MAX_NUM_FRAMES_PER_BATCH            Override dataset max_num_frames_per_batch. Default: 600000
+  SPEECH_ENCODER_BACKEND              Optional: whisper or whisper_rt. Default: config value
+  WHISPER_RT_MODEL                    Optional WhisperRT model size/checkpoint. Default: large-v2
+  WHISPER_RT_CHUNK_SIZE_MS            Optional WhisperRT chunk size in milliseconds. Default: 300
+  WHISPER_RT_MULTILINGUAL             Optional WhisperRT multilingual flag. Default: true
+  FREEZE_ENCODER                      Optional override for model.config_overrides.freeze_encoder
 EOF
 }
 
@@ -46,7 +51,8 @@ if [[ "$#" -gt 0 && "${argv[-1]}" == <-> ]]; then
   argv[-1]=()
 fi
 
-ROOT_PATH="${ROOT_PATH:-${0:A:h}}"
+ROOT_PATH="${ROOT_PATH:-${0:A:h}/../..}"
+ROOT_PATH="${ROOT_PATH:A}"
 CONFIG_FILE="${CONFIG_FILE:-${ROOT_PATH}/src/st_backbone/config.yaml}"
 TRAIN_ENTRY="${TRAIN_ENTRY:-${ROOT_PATH}/src/st_backbone/train.py}"
 WANDB_PROJECT="${WANDB_PROJECT:-SwiftST}"
@@ -62,6 +68,34 @@ DATA_ROOT="${DATA_ROOT:-${ROOT_PATH}/data}"
 OUTPUT_DIR="${OUTPUT_DIR:-${ROOT_PATH}/checkpoints/multilingual/${wandb_name}}"
 MANIFEST_LIST="${MANIFEST_LIST:-${OUTPUT_DIR}/multilingual_sources.tsv}"
 
+default_manifest_root() {
+  local dataset="$1"
+  local lang_pair="$2"
+  local candidates
+
+  case "${dataset}" in
+    must-c|mustc)
+      candidates=(
+        "${DATA_ROOT}/mustc/${lang_pair}"
+        "${DATA_ROOT}/must-c/${lang_pair}"
+      )
+      ;;
+    *)
+      candidates=("${DATA_ROOT}/${dataset}/${lang_pair}")
+      ;;
+  esac
+
+  local candidate
+  for candidate in "${candidates[@]}"; do
+    if [[ -e "${candidate}" ]]; then
+      print -r -- "${candidate}"
+      return
+    fi
+  done
+
+  print -r -- "${candidates[1]}"
+}
+
 mkdir -p "${OUTPUT_DIR}"
 {
   print -r -- $'dataset\tsrc_lang\ttgt_lang\tmanifest_root\taudio_root\ttrain_split\tvalid_split'
@@ -72,7 +106,7 @@ mkdir -p "${OUTPUT_DIR}"
     src_tgt=("${(@s.-.)lang_pair}")
     src_lang="${src_tgt[1]}"
     tgt_lang="${src_tgt[2]}"
-    manifest_root="${parts[3]:-${DATA_ROOT}/${dataset}/${lang_pair}}"
+    manifest_root="${parts[3]:-$(default_manifest_root "${dataset}" "${lang_pair}")}"
     audio_root="${parts[4]:-${manifest_root}}"
     train_split="${parts[5]:-}"
     valid_split="${parts[6]:-}"
@@ -88,6 +122,23 @@ mkdir -p "${OUTPUT_DIR}"
 
 export TF_ENABLE_ONEDNN_OPTS="${TF_ENABLE_ONEDNN_OPTS:-0}"
 export WANDB_MODE="${WANDB_MODE:-online}"
+
+encoder_args=()
+if [[ -n "${SPEECH_ENCODER_BACKEND:-}" ]]; then
+  encoder_args+=(--config "model.config_overrides.speech_encoder_backend='${SPEECH_ENCODER_BACKEND}'")
+fi
+if [[ -n "${WHISPER_RT_MODEL:-}" ]]; then
+  encoder_args+=(--config "model.config_overrides.whisper_rt_model='${WHISPER_RT_MODEL}'")
+fi
+if [[ -n "${WHISPER_RT_CHUNK_SIZE_MS:-}" ]]; then
+  encoder_args+=(--config "model.config_overrides.whisper_rt_chunk_size_ms=${WHISPER_RT_CHUNK_SIZE_MS}")
+fi
+if [[ -n "${WHISPER_RT_MULTILINGUAL:-}" ]]; then
+  encoder_args+=(--config "model.config_overrides.whisper_rt_multilingual=${WHISPER_RT_MULTILINGUAL}")
+fi
+if [[ -n "${FREEZE_ENCODER:-}" ]]; then
+  encoder_args+=(--config "model.config_overrides.freeze_encoder=${FREEZE_ENCODER}")
+fi
 
 common_args=(
   --config-file "${CONFIG_FILE}"
@@ -107,6 +158,7 @@ common_args=(
   --config "regime.checkpoint_every_n_steps=${VALIDATE_CHECKPOINT_EVERY_N_STEPS}"
   --config "common.metric_recorders.wandb.project='${WANDB_PROJECT}'"
   --config "common.metric_recorders.wandb.run_name='${wandb_name}'"
+  "${encoder_args[@]}"
 )
 
 echo "SwiftST multilingual SFT training"
@@ -122,6 +174,12 @@ echo "  config file:   ${CONFIG_FILE}"
 echo "  train entry:   ${TRAIN_ENTRY}"
 echo "  val/ckpt int:  ${VALIDATE_CHECKPOINT_EVERY_N_STEPS}"
 echo "  max frames:    ${MAX_NUM_FRAMES_PER_BATCH}"
+if [[ -n "${SPEECH_ENCODER_BACKEND:-}" ]]; then
+  echo "  encoder:       ${SPEECH_ENCODER_BACKEND}"
+fi
+if [[ -n "${FREEZE_ENCODER:-}" ]]; then
+  echo "  freeze enc:    ${FREEZE_ENCODER}"
+fi
 
 if [[ -z "${devices}" || "${devices}" == "cpu" ]]; then
   echo "  device mode:   CPU"

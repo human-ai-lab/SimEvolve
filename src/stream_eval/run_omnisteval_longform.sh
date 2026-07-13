@@ -4,11 +4,11 @@ set -euo pipefail
 usage() {
     cat <<'EOF'
 Usage:
-  zsh OmniSTEval/eval_longform.sh <result_dir> [src_lang] [tgt_lang] [eval_data] [device]
+  zsh src/stream_eval/run_omnisteval_longform.sh <result_dir> [src_lang] [tgt_lang] [eval_data] [device]
 
 Example:
-  zsh OmniSTEval/eval_longform.sh exp_results/stream_results/en-zh/simulsense_comet-mono-rep
-  zsh OmniSTEval/eval_longform.sh exp_results/stream_results/en-zh/simulsense_comet-mono-rep en zh stream_eval_acl cpu
+  zsh src/stream_eval/run_omnisteval_longform.sh exp_results/stream_results/en-zh/simulsense_comet-mono-rep
+  zsh src/stream_eval/run_omnisteval_longform.sh exp_results/stream_results/en-zh/simulsense_comet-mono-rep en zh stream_eval_acl cpu
 
 Environment overrides:
   OMNISTEVAL_BIN=OmniSTEval/.venv/bin/omnisteval
@@ -37,7 +37,7 @@ fi
 
 SCRIPT_PATH=${(%):-%x}
 SCRIPT_DIR=${SCRIPT_PATH:A:h}
-ROOT_PATH=$(cd "${SCRIPT_DIR}/.." && pwd)
+ROOT_PATH=$(cd "${SCRIPT_DIR}/../.." && pwd)
 
 result_arg=$1
 if [[ "${result_arg}" = /* ]]; then
@@ -84,7 +84,7 @@ fi
 eval_data=${4:-stream_eval_acl}
 device=${5:-cpu}
 
-omnisteval_bin=${OMNISTEVAL_BIN:-${SCRIPT_DIR}/.venv/bin/omnisteval}
+omnisteval_bin=${OMNISTEVAL_BIN:-${ROOT_PATH}/OmniSTEval/.venv/bin/omnisteval}
 if [[ "${omnisteval_bin}" != /* ]]; then
     omnisteval_bin=${ROOT_PATH}/${omnisteval_bin}
 fi
@@ -112,7 +112,13 @@ case "${device}" in
 esac
 
 eval_data_path=${ROOT_PATH}/data/evaluation_data/${src_lang}-${tgt_lang}/${eval_data}
-speech_segmentation=${eval_data_path}/acl6060.yaml
+segmentation_yaml_files=("${eval_data_path}"/*.yaml(N.))
+if (( ${#segmentation_yaml_files[@]} != 1 )); then
+    echo "Expected exactly one speech segmentation *.yaml in ${eval_data_path}, found ${#segmentation_yaml_files[@]}." >&2
+    exit 1
+fi
+
+speech_segmentation=${segmentation_yaml_files[1]}
 ref_sentences_file=${eval_data_path}/tgt_segments.txt
 source_sentences_file=${eval_data_path}/src_segments.txt
 

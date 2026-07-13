@@ -57,6 +57,7 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
             getattr(config, "max_speech_context_seconds", 30.0)
         )
         self._stream_state: StreamingSTState | None = None
+        self._speech_encoder_cache_state: object | None = None
         self._speech_context_seconds = 0.0
         self._speech_context_audio: torch.Tensor | None = None
         self._history: list[str] = []
@@ -126,6 +127,12 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
         self._history.clear()
 
     def _reset_speech_buffer(self) -> None:
+        current_cache = getattr(self, "_speech_encoder_cache_state", None)
+        if self._model is not None:
+            self._model.clear_speech_encoder_cache_state(current_cache)
+            self._speech_encoder_cache_state = self._model.init_speech_encoder_cache_state()
+        else:
+            self._speech_encoder_cache_state = None
         self._speech_context_seconds = 0.0
         self._speech_context_audio = None
 
@@ -153,6 +160,12 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
         return StreamingSTState(
             past_key_values=copy.deepcopy(self._stream_state.past_key_values)
         )
+
+    def _copy_speech_encoder_cache_state(self) -> object | None:
+        return copy.deepcopy(getattr(self, "_speech_encoder_cache_state", None))
+
+    def _commit_speech_encoder_cache_state(self, state: object | None) -> None:
+        self._speech_encoder_cache_state = state
 
 
 SwiftSTBaseProcessor = BaseSwiftSTChunkProcessor

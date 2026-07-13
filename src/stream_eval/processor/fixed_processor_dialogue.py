@@ -12,6 +12,8 @@ from simulstream.server.speech_processors.incremental_output import (
     IncrementalOutput,
 )
 
+from st_backbone.model import SpeechEncoderNotReadyError
+
 from stream_eval.processor.base_processor import (
     BaseSwiftSTChunkProcessor,
     _empty_output,
@@ -25,7 +27,8 @@ logger = logging.getLogger(__name__)
 _CJK_LANGUAGES = {"ja", "ko", "zh", "zh-cn", "zh-tw"}
 _DIALOGUE_REPETITION_NGRAM = 4
 _DIALOGUE_REPETITION_RATIO_THRESHOLD = 0.7
-_HISTORY_POLICIES = {"soft", "punctuation", "fixed", "kv"}
+_INVALID_TRANSLATION_MARKERS = ("[Music]", "[Speaker]", "（音乐）")
+_HISTORY_POLICIES = {"none", "soft", "punctuation", "fixed", "kv"}
 
 __all__ = [
     "SwiftSTChunkProcessor",
@@ -126,20 +129,28 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
         )
         turn_start_len = self._current_kv_cache_len()
         candidate_state = self._copy_streaming_state()
-        tokens, candidate_state = self._model.generate_streaming_turn(
-            self._speech_context_audio,
-            candidate_state,
-            current_num_samples=current_num_samples,
-            src_lang=self.source_language,
-            tgt_lang=self.target_language,
-            decode_config=self._decode_config,
-        )
+        candidate_speech_cache = self._copy_speech_encoder_cache_state()
+        try:
+            tokens, candidate_state = self._model.generate_streaming_turn(
+                self._speech_context_audio,
+                candidate_state,
+                current_num_samples=current_num_samples,
+                src_lang=self.source_language,
+                tgt_lang=self.target_language,
+                decode_config=self._decode_config,
+                speech_encoder_cache_state=candidate_speech_cache,
+            )
+        except SpeechEncoderNotReadyError:
+            return _empty_output()
 
         text = _normalize_incremental_text(
             self._model.decode(tokens)[0],
             self.target_language,
         )
         if not text:
+            return _empty_output()
+        if _has_invalid_translation_marker(text):
+            logger.debug("Dropping SwiftST dialogue turn due to invalid marker: %r", text[:80])
             return _empty_output()
         if self._has_dialogue_ngram_repetition(text):
             logger.debug(
@@ -149,7 +160,10 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
             )
             return _empty_output()
 
+        text = _format_committed_translation(text, self.target_language)
+
         self._stream_state = candidate_state
+        self._commit_speech_encoder_cache_state(candidate_speech_cache)
         self._record_dialogue_turn_cache(turn_start_len)
         self._uncommitted_num_samples = 0
         self._update_dialogue_repetition_suspect(text)
@@ -158,6 +172,65 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
         self._trim_dialogue_history()
         self._maybe_reset_after_committed_turn(text)
 
+        return IncrementalOutput(
+            new_tokens=[text],
+            new_string=text,
+            deleted_tokens=[],
+            deleted_string="",
+        )
+
+    @torch.no_grad()
+    def end_of_stream(self) -> IncrementalOutput:
+        if (
+            self._model is None
+            or self._stream_state is None
+            or self._speech_context_audio is None
+            or self._uncommitted_num_samples <= 0
+        ):
+            return _empty_output()
+
+        current_num_samples = max(
+            1,
+            min(self._uncommitted_num_samples, int(self._speech_context_audio.numel())),
+        )
+        turn_start_len = self._current_kv_cache_len()
+        candidate_state = self._copy_streaming_state()
+        candidate_speech_cache = self._copy_speech_encoder_cache_state()
+        try:
+            tokens, candidate_state = self._model.generate_streaming_turn(
+                self._speech_context_audio,
+                candidate_state,
+                current_num_samples=current_num_samples,
+                src_lang=self.source_language,
+                tgt_lang=self.target_language,
+                decode_config=self._decode_config,
+                speech_encoder_cache_state=candidate_speech_cache,
+                is_final=True,
+            )
+        except SpeechEncoderNotReadyError:
+            return _empty_output()
+        text = _normalize_incremental_text(
+            self._model.decode(tokens)[0],
+            self.target_language,
+        )
+        if (
+            not text
+            or _has_invalid_translation_marker(text)
+            or self._has_dialogue_ngram_repetition(text)
+        ):
+            return _empty_output()
+
+        text = _format_committed_translation(text, self.target_language)
+
+        self._stream_state = candidate_state
+        self._commit_speech_encoder_cache_state(candidate_speech_cache)
+        self._record_dialogue_turn_cache(turn_start_len)
+        self._uncommitted_num_samples = 0
+        self._update_dialogue_repetition_suspect(text)
+        self._history.append(text)
+        self._history_word_count += _count_history_units(text, self.target_language)
+        self._trim_dialogue_history()
+        self._maybe_reset_after_committed_turn(text)
         return IncrementalOutput(
             new_tokens=[text],
             new_string=text,
@@ -252,7 +325,7 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
         )
 
     def _maybe_reset_after_committed_turn(self, text: str) -> None:
-        if self.history_selection_policy == "kv":
+        if self.history_selection_policy in {"none", "kv"}:
             return
         if self.history_selection_policy == "soft":
             if self._should_reset_after_punctuated_translation(text):
@@ -399,6 +472,17 @@ def _dialogue_ngrams(text: str, language: str, n: int) -> set[str | tuple[str, .
     if len(words) < n:
         return set()
     return {tuple(words[index : index + n]) for index in range(len(words) - n + 1)}
+
+
+def _has_invalid_translation_marker(text: str) -> bool:
+    return any(marker in text for marker in _INVALID_TRANSLATION_MARKERS)
+
+
+def _format_committed_translation(text: str, target_language: str) -> str:
+    language = target_language.lower()
+    if language == "en" or language.startswith("en-"):
+        return text + " "
+    return text
 
 
 def _count_history_units(text: str, language: str) -> int:
