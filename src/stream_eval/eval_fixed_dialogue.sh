@@ -27,6 +27,10 @@ Environment overrides:
   MAX_NEW_TOKENS=128
   # DECODE=sample defaults: BEAM_SIZE=1, DO_SAMPLE=1, TEMPERATURE=0.6, TOP_P=0.95, TOP_K=20
   MODEL_CONFIG=src/st_backbone/config.yaml
+  SPEECH_ENCODER_BACKEND=whisper  # whisper | whisper_rt
+  WHISPER_RT_MODEL=large-v2
+  WHISPER_RT_CHUNK_SIZE_MS=300
+  WHISPER_RT_MULTILINGUAL=true
   INFERENCE_PROMPT=src/st_backbone/st_prompt.json
   BASE_CONFIG=src/stream_eval/config/fixed_processor.yaml
   EXP_ROOT=exp_results/stream_results
