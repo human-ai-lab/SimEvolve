@@ -12,7 +12,13 @@ from torch import Tensor
 from transformers import StoppingCriteriaList
 
 from st_backbone.dataset import STTrainDataset
-from st_backbone.model import DecodeConfig, STModel, StopOnTokens, StreamingSTState
+from st_backbone.model import (
+    DecodeConfig,
+    SpeechEncoderNotReadyError,
+    STModel,
+    StopOnTokens,
+    StreamingSTState,
+)
 
 from .reward import RewardScorer
 
@@ -685,16 +691,19 @@ def _streaming_generate(
         for chunk_idx, chunk in enumerate(chunks):
             chunk = chunk.to(model.device)
             speech_context = chunk if speech_context is None else torch.cat([speech_context, chunk], dim=0)
-            ids, state = model.generate_streaming_turn(
-                speech_context,
-                state,
-                current_num_samples=int(chunk.numel()),
-                src_lang=src_lang,
-                tgt_lang=tgt_lang,
-                decode_config=decode_cfg,
-                speech_encoder_cache_state=speech_cache,
-                is_final=chunk_idx == len(chunks) - 1,
-            )
+            try:
+                ids, state = model.generate_streaming_turn(
+                    speech_context,
+                    state,
+                    current_num_samples=int(chunk.numel()),
+                    src_lang=src_lang,
+                    tgt_lang=tgt_lang,
+                    decode_config=decode_cfg,
+                    speech_encoder_cache_state=speech_cache,
+                    is_final=chunk_idx == len(chunks) - 1,
+                )
+            except SpeechEncoderNotReadyError:
+                continue
             ids = ids.detach().view(-1).cpu()
             generated_ids.append(ids)
             texts.append(_normalize_text(model.decode(ids.unsqueeze(0))[0], tgt_lang))

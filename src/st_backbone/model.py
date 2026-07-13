@@ -31,6 +31,10 @@ ST_MODEL_FAMILY = "llm_sst"
 AUDIO_PLACEHOLDER_TOKEN = "<|audio_here|>"
 
 
+class SpeechEncoderNotReadyError(ValueError):
+    """Raised when a streaming encoder has not accumulated enough audio."""
+
+
 @dataclass(frozen=True)
 class WhisperFrontend:
     log_mel_spectrogram: Any
@@ -644,7 +648,7 @@ class STModel(nn.Module):
                 hidden_chunks.append(encoded)
 
         if not hidden_chunks:
-            raise ValueError(
+            raise SpeechEncoderNotReadyError(
                 "WhisperRT streaming encoder produced no states yet. Accumulate at "
                 f"least {self.processor.initial_gran * 20}ms for the initial "
                 "WhisperRT window, or increase CHUNK_SIZE_SECONDS."

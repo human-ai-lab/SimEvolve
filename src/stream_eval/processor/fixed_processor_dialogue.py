@@ -12,6 +12,8 @@ from simulstream.server.speech_processors.incremental_output import (
     IncrementalOutput,
 )
 
+from st_backbone.model import SpeechEncoderNotReadyError
+
 from stream_eval.processor.base_processor import (
     BaseSwiftSTChunkProcessor,
     _empty_output,
@@ -128,15 +130,18 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
         turn_start_len = self._current_kv_cache_len()
         candidate_state = self._copy_streaming_state()
         candidate_speech_cache = self._copy_speech_encoder_cache_state()
-        tokens, candidate_state = self._model.generate_streaming_turn(
-            self._speech_context_audio,
-            candidate_state,
-            current_num_samples=current_num_samples,
-            src_lang=self.source_language,
-            tgt_lang=self.target_language,
-            decode_config=self._decode_config,
-            speech_encoder_cache_state=candidate_speech_cache,
-        )
+        try:
+            tokens, candidate_state = self._model.generate_streaming_turn(
+                self._speech_context_audio,
+                candidate_state,
+                current_num_samples=current_num_samples,
+                src_lang=self.source_language,
+                tgt_lang=self.target_language,
+                decode_config=self._decode_config,
+                speech_encoder_cache_state=candidate_speech_cache,
+            )
+        except SpeechEncoderNotReadyError:
+            return _empty_output()
 
         text = _normalize_incremental_text(
             self._model.decode(tokens)[0],
@@ -191,16 +196,19 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
         turn_start_len = self._current_kv_cache_len()
         candidate_state = self._copy_streaming_state()
         candidate_speech_cache = self._copy_speech_encoder_cache_state()
-        tokens, candidate_state = self._model.generate_streaming_turn(
-            self._speech_context_audio,
-            candidate_state,
-            current_num_samples=current_num_samples,
-            src_lang=self.source_language,
-            tgt_lang=self.target_language,
-            decode_config=self._decode_config,
-            speech_encoder_cache_state=candidate_speech_cache,
-            is_final=True,
-        )
+        try:
+            tokens, candidate_state = self._model.generate_streaming_turn(
+                self._speech_context_audio,
+                candidate_state,
+                current_num_samples=current_num_samples,
+                src_lang=self.source_language,
+                tgt_lang=self.target_language,
+                decode_config=self._decode_config,
+                speech_encoder_cache_state=candidate_speech_cache,
+                is_final=True,
+            )
+        except SpeechEncoderNotReadyError:
+            return _empty_output()
         text = _normalize_incremental_text(
             self._model.decode(tokens)[0],
             self.target_language,
