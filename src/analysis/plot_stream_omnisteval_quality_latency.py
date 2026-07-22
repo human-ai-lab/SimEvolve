@@ -6,8 +6,8 @@ The script scans result directories like:
   exp_results/stream_results/en-zh/<policy>/<setting>/omnisteval_longform/scores.tsv
 
 and plots quality against LongYAAL and LongLAAL for both CU and CA variants. By
-default it writes separate PDF files for COMET and BLEU under the experiment
-root.
+default it writes separate PDF files for COMET, BLEU, and MetricX-24 under the
+experiment root.
 """
 
 from __future__ import annotations
@@ -30,20 +30,24 @@ import matplotlib.pyplot as plt
 DEFAULT_ROOT = Path("exp_results/stream_results/en-zh")
 DEFAULT_OUTPUT_DIR = DEFAULT_ROOT
 SCORES_RELATIVE_PATH = Path("omnisteval_longform/scores.tsv")
-QUALITY_METRICS = ["COMET", "BLEU"]
+QUALITY_METRICS = ["COMET", "BLEU", "MetricX-24"]
 LATENCY_METRICS = ["LongYAAL (CU)", "LongYAAL (CA)", "LongLAAL (CU)", "LongLAAL (CA)"]
 
+QUALITY_Y_LIMITS = {
+    "COMET": (0.45, 0.90),
+    "BLEU": (0.0, 50.0),
+    "MetricX-24": (-10.0, -2.5),
+}
+
 POLICY_ORDER = [
-    "SFT",
-    "Offline-RL",
-    "Simul-RL",
-    "Fixed (Base)",
-    "Fixed (Base-RL)",
-    "Fixed (SwiftST)",
-    "SimulSense (SwiftST)",
+    "SimulSense",
+    "InfiniSST",
+    "HPO",
+    "SwiftST",
 ]
 
 SPECIAL_POLICY_COLORS = {
+    "SwiftST": "#C95F61",  # deep pastel red
     "Fixed (SwiftST)": "#C95F61",  # deep pastel red
     "IntrinSST": "#C95F61",  # deep pastel red
     "Simul-RL": "#C95F61",  # deep pastel red
@@ -63,6 +67,7 @@ PASTEL_FALLBACK_COLORS = [
 ]
 
 POLICY_MARKERS = {
+    "SwiftST": "*",
     "Fixed (Base)": "o",
     "Fixed (Base-RL)": "s",
     "Fixed (SwiftST)": "^",
@@ -159,20 +164,28 @@ def policy_priority(policy: str) -> tuple[int, str]:
 
 
 def display_policy(policy: str) -> str:
+    if policy == "SwiftST":
+        return "Proposed SwiftST"
     return policy
 
 
 def quality_label(metric: str) -> str:
     if metric.upper() == "COMET":
         return "COMET"
+    if metric == "MetricX-24":
+        return "MetricX"
     return metric
 
 
 def plot_quality(points: list[ResultPoint], quality: str, latency: str, output_dir: Path) -> Path:
+    language_pair = next(
+        (part for part in reversed(output_dir.parts) if re.fullmatch(r"[a-z]{2}-[a-z]{2}", part)),
+        "en-zh",
+    )
     plt.rcParams.update(
         {
             "font.size": 13,
-            "axes.labelsize": 15,
+            "axes.labelsize": 18,
             "axes.titlesize": 15,
             "legend.fontsize": 10,
             "xtick.labelsize": 12,
@@ -205,24 +218,25 @@ def plot_quality(points: list[ResultPoint], quality: str, latency: str, output_d
             color=color,
             marker=marker,
             linestyle="-",
-            linewidth=2.2,
-            markersize=7.5,
+            linewidth=2.8 if policy == "SwiftST" else 2.2,
+            markersize=11.0 if policy == "SwiftST" else 7.5,
             alpha=0.92,
             label=display_policy(policy),
-            zorder=3,
+            zorder=4 if policy == "SwiftST" else 3,
         )
     ax.set_xlabel(latency_label(latency))
-    ax.set_ylabel(quality_label(quality))
+    ax.set_ylabel(quality_label(quality) if language_pair == "en-de" else "")
     ax.grid(True, axis="y", linestyle="--", alpha=0.32)
     ax.grid(True, axis="x", linestyle=":", alpha=0.16)
     add_axis_padding(ax)
-    ax.legend(loc="best", frameon=True, framealpha=0.92, edgecolor="#BBBBBB")
+    ax.set_ylim(*QUALITY_Y_LIMITS[quality])
+    ax.legend(loc="lower right", frameon=True, framealpha=0.92, edgecolor="#BBBBBB")
     fig.tight_layout()
 
     output_dir.mkdir(parents=True, exist_ok=True)
     suffix = "ca" if latency.endswith("(CA)") else "cu"
     latency_slug = latency.split()[0].lower()
-    output = output_dir / f"en-zh_omnisteval_longform_{quality.lower()}_{latency_slug}_{suffix}.pdf"
+    output = output_dir / f"{language_pair}_{quality.lower()}_{latency_slug}_{suffix}.pdf"
     fig.savefig(output, bbox_inches="tight")
     plt.close(fig)
     return output
@@ -260,14 +274,19 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     qualities = QUALITY_METRICS if args.quality == "both" else [args.quality]
-    points = collect_points(args.root, qualities, LATENCY_METRICS)
-    if not points:
-        raise SystemExit(f"No valid score files found under {args.root}")
-
+    generated = False
     for quality in qualities:
+        points = collect_points(args.root, [quality], LATENCY_METRICS)
+        if not points:
+            warn(f"No valid score files found for {quality} under {args.root}")
+            continue
         for latency in LATENCY_METRICS:
             output = plot_quality(points, quality, latency, args.output_dir)
             print(f"Saved {output}")
+            generated = True
+
+    if not generated:
+        raise SystemExit(f"No valid score files found under {args.root}")
 
 
 if __name__ == "__main__":
