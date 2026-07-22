@@ -108,6 +108,57 @@ THRESHOLDS="1.0" uv run zsh src/stream_eval/eval_simulsense.sh \
   en zh 0 stream_eval_acl checkpoints/multilingual/rl_stream/best simulsense_2
 ```
 
+OmniSTEval longform evaluation runs reference-based MetricX-24 by default after
+BLEU/chrF/COMET. It uses the aligned <code>src_segments.txt</code> from the
+evaluation data directory. The <code>MetricX-24</code> value stored in
+<code>scores.tsv</code> is the negated official error score: it is in
+<code>[-25, 0]</code> and **higher is better**. Set
+<code>RUN_METRICX=0</code> to skip it.
+
+To add MetricX-24 to existing OmniSTEval results without rerunning inference:
+
+~~~bash
+zsh src/analysis/run_metricx_eval.sh \
+  exp_results/policy_compare/acl6060/en-de/InfiniSST_reproduce \
+  0
+~~~
+
+The same entry point supports offline SimulEval `instances.log` results. Pass
+the aligned source text explicitly; for the training-stage comparison, run:
+
+~~~bash
+for lang_pair in en-de en-ja en-zh; do
+  zsh src/analysis/run_metricx_eval.sh \
+    "exp_results/train_stage_compare/${lang_pair}/offline" \
+    data/acl6060_src_text.txt \
+    0
+done
+~~~
+
+For offline results, the score is added to both the horizontal
+<code>scores.tsv</code> and <code>scores.json</code>. Per-segment scores and
+reproducibility metadata are written as <code>metricx_scores.jsonl</code> and
+<code>metricx_metadata.json</code> beside each <code>instances.log</code>.
+
+The script resolves the language pair for each OmniSTEval output and defaults to
+<code>data/evaluation_data/&lt;src&gt;-&lt;tgt&gt;/&lt;eval_data&gt;/src_segments.txt</code>.
+For a mixed result root, MetricX automatically selects the ACL, MCIF, or
+MuST-C source using both the language pair and the number of evaluated
+segments. Candidates with the same size are accepted only when their content
+hashes are identical.
+Mixed roots such as <code>exp_results/</code> are supported. When an older
+result path omits the language pair, the source is used only if all candidate
+evaluation source files are content-identical.
+Use <code>METRICX_SOURCE_SENTENCES_FILE</code> for a nonstandard source path.
+The source file must have exactly the same segment count as each discovered
+<code>instances.resegmented.jsonl</code> or <code>instances.log</code>. Use
+<code>FORCE=1</code> to replace
+current MetricX output. The default model is
+<code>google/metricx-24-hybrid-xxl-v2p6-bfloat16</code>; override it with
+<code>METRICX_MODEL</code> and adjust <code>METRICX_BATCH_SIZE</code> when
+needed. Empty hypotheses are retained and scored as poor translations rather
+than causing the experiment to fail.
+
 Evaluation data is expected under:
 
 ```text

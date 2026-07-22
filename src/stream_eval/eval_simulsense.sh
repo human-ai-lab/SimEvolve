@@ -31,6 +31,8 @@ Environment overrides:
   PROCESSOR_NAME=SwiftST-simulsense
   RUN_OMNISTEVAL=1
   OMNISTEVAL_BIN=OmniSTEval/.venv/bin/omnisteval
+  RUN_METRICX=1
+  METRICX_MODEL=google/metricx-24-hybrid-xxl-v2p6-bfloat16
   RUN_COMET=1
   COMET_MODEL=Unbabel/XCOMET-XL
   CHAR_LEVEL=auto
