@@ -14,15 +14,15 @@ from simuleval.agents.actions import ReadAction, WriteAction
 from simuleval.agents.states import AgentStates
 from simuleval.utils import entrypoint
 
-from stream_eval.processor.fixed_processor_dialogue import SwiftSTChunkProcessor
+from stream_eval.processor.fixed_processor_dialogue import SimPOTransChunkProcessor
 from simulstream.server.speech_processors import SAMPLE_RATE
 
 logger = logging.getLogger(__name__)
 
 
 @entrypoint
-class SwiftSTFixedPolicy(SpeechToTextAgent):
-    """SimulEval speech-to-text policy backed by SwiftSTChunkProcessor."""
+class SimPOTransFixedPolicy(SpeechToTextAgent):
+    """SimulEval speech-to-text policy backed by SimPOTransChunkProcessor."""
 
     _loaded_signature: ClassVar[tuple | None] = None
 
@@ -37,7 +37,7 @@ class SwiftSTFixedPolicy(SpeechToTextAgent):
 
         self.processor_config = self._make_processor_config(args)
         self._load_processor_model(args, self.processor_config)
-        self.processor = SwiftSTChunkProcessor(self.processor_config)
+        self.processor = SimPOTransChunkProcessor(self.processor_config)
 
     @staticmethod
     def add_args(parser: ArgumentParser) -> None:
@@ -108,21 +108,21 @@ class SwiftSTFixedPolicy(SpeechToTextAgent):
             bool(args.llm_raw_kv_cache),
         )
         if cls._loaded_signature != signature:
-            SwiftSTChunkProcessor._model = None
-            SwiftSTChunkProcessor._device = None
-            SwiftSTChunkProcessor._decode_config = None
-            SwiftSTChunkProcessor.load_model(config)
+            SimPOTransChunkProcessor._model = None
+            SimPOTransChunkProcessor._device = None
+            SimPOTransChunkProcessor._decode_config = None
+            SimPOTransChunkProcessor.load_model(config)
             cls._loaded_signature = signature
         else:
-            SwiftSTChunkProcessor.load_model(config)
+            SimPOTransChunkProcessor.load_model(config)
 
     def to(self, device: str, *args, **kwargs) -> None:
         del args, kwargs
         target_device = torch.device(device)
-        model = SwiftSTChunkProcessor._model
-        if model is not None and SwiftSTChunkProcessor._device != target_device:
+        model = SimPOTransChunkProcessor._model
+        if model is not None and SimPOTransChunkProcessor._device != target_device:
             model.to(target_device)
-            SwiftSTChunkProcessor._device = target_device
+            SimPOTransChunkProcessor._device = target_device
 
     def reset(self) -> None:
         super().reset()

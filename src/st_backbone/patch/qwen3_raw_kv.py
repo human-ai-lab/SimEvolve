@@ -14,15 +14,15 @@ def patch_qwen3_raw_kv_cache() -> None:
     """
     from transformers.models.qwen3 import modeling_qwen3 as qwen3
 
-    if getattr(qwen3.Qwen3Attention, "_swiftst_raw_kv_patched", False):
+    if getattr(qwen3.Qwen3Attention, "_simpotrans_raw_kv_patched", False):
         return
 
-    qwen3.Qwen3Model._swiftst_original_forward = qwen3.Qwen3Model.forward
-    qwen3.Qwen3Attention._swiftst_original_forward = qwen3.Qwen3Attention.forward
+    qwen3.Qwen3Model._simpotrans_original_forward = qwen3.Qwen3Model.forward
+    qwen3.Qwen3Attention._simpotrans_original_forward = qwen3.Qwen3Attention.forward
     qwen3.Qwen3Model.forward = _qwen3_model_raw_kv_forward
     qwen3.Qwen3Attention.forward = _qwen3_attention_raw_kv_forward
-    qwen3.Qwen3Model._swiftst_raw_kv_patched = True
-    qwen3.Qwen3Attention._swiftst_raw_kv_patched = True
+    qwen3.Qwen3Model._simpotrans_raw_kv_patched = True
+    qwen3.Qwen3Attention._simpotrans_raw_kv_patched = True
 
 
 def _qwen3_model_raw_kv_forward(

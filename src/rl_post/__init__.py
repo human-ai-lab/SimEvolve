@@ -1,1 +1,1 @@
-"""RL post-training utilities for SwiftST offline and streaming adaptation."""
+"""RL post-training utilities for SimPOTrans offline and streaming adaptation."""

@@ -153,7 +153,7 @@ def init_wandb(cfg: dict[str, Any]) -> Any | None:
 
     return wandb.init(
         entity=wandb_cfg.get("entity"),
-        project=wandb_cfg.get("project", "SwiftST"),
+        project=wandb_cfg.get("project", "SimPOTrans"),
         name=wandb_cfg.get("run_name"),
         group=wandb_cfg.get("group"),
         job_type=wandb_cfg.get("job_type", "rl_post"),

@@ -1,1 +1,1 @@
-"""Analysis utilities for SwiftST experiment outputs."""
+"""Analysis utilities for SimPOTrans experiment outputs."""

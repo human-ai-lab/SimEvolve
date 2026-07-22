@@ -68,7 +68,7 @@ class TTSWorker:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser("swiftst_tts_worker")
+    parser = argparse.ArgumentParser("simpotrans_tts_worker")
     parser.add_argument("--root-dir", type=Path, required=True)
     return parser.parse_args()
 

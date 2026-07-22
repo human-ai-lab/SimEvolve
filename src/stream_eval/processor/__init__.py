@@ -1,1 +1,1 @@
-"""SimulStream speech processors for SwiftST streaming evaluation."""
+"""SimulStream speech processors for SimPOTrans streaming evaluation."""

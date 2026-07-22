@@ -113,7 +113,7 @@ require_command uv
 
 export PYTHON_VERSION
 
-echo "SwiftST environment setup"
+echo "SimPOTrans environment setup"
 echo "Root: ${ROOT_PATH}"
 echo "Python: ${PYTHON_VERSION}"
 

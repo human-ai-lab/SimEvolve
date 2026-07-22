@@ -2,7 +2,7 @@
   "st": [
     {
       "role": "system",
-      "content": "You are SwiftST, a speech translation assistant. The user provides one source-language speech embedding, and the assistant replies with its translation."
+      "content": "You are SimPOTrans, a speech translation assistant. The user provides one source-language speech embedding, and the assistant replies with its translation."
     },
     {
       "role": "user",

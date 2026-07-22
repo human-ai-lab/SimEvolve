@@ -43,15 +43,15 @@ POLICY_ORDER = [
     "SimulSense",
     "InfiniSST",
     "HPO",
-    "SwiftST",
+    "SimPOTrans",
 ]
 
 SPECIAL_POLICY_COLORS = {
-    "SwiftST": "#C95F61",  # deep pastel red
-    "Fixed (SwiftST)": "#C95F61",  # deep pastel red
+    "SimPOTrans": "#C95F61",  # deep pastel red
+    "Fixed (SimPOTrans)": "#C95F61",  # deep pastel red
     "IntrinSST": "#C95F61",  # deep pastel red
     "Simul-RL": "#C95F61",  # deep pastel red
-    "SimulSense (SwiftST)": "#5B8FCB",  # deep pastel blue
+    "SimulSense (SimPOTrans)": "#5B8FCB",  # deep pastel blue
     "SimulSense": "#5B8FCB",  # deep pastel blue
 }
 
@@ -67,11 +67,11 @@ PASTEL_FALLBACK_COLORS = [
 ]
 
 POLICY_MARKERS = {
-    "SwiftST": "*",
+    "SimPOTrans": "*",
     "Fixed (Base)": "o",
     "Fixed (Base-RL)": "s",
-    "Fixed (SwiftST)": "^",
-    "SimulSense (SwiftST)": "D",
+    "Fixed (SimPOTrans)": "^",
+    "SimulSense (SimPOTrans)": "D",
 }
 
 FALLBACK_MARKERS = ["^", "v", "P", "X", "h", "o", "s", "D"]
@@ -164,8 +164,8 @@ def policy_priority(policy: str) -> tuple[int, str]:
 
 
 def display_policy(policy: str) -> str:
-    if policy == "SwiftST":
-        return "Proposed SwiftST"
+    if policy == "SimPOTrans":
+        return "Proposed SimPOTrans"
     return policy
 
 
@@ -218,11 +218,11 @@ def plot_quality(points: list[ResultPoint], quality: str, latency: str, output_d
             color=color,
             marker=marker,
             linestyle="-",
-            linewidth=2.8 if policy == "SwiftST" else 2.2,
-            markersize=11.0 if policy == "SwiftST" else 7.5,
+            linewidth=2.8 if policy == "SimPOTrans" else 2.2,
+            markersize=11.0 if policy == "SimPOTrans" else 7.5,
             alpha=0.92,
             label=display_policy(policy),
-            zorder=4 if policy == "SwiftST" else 3,
+            zorder=4 if policy == "SimPOTrans" else 3,
         )
     ax.set_xlabel(latency_label(latency))
     ax.set_ylabel(quality_label(quality) if language_pair == "en-de" else "")

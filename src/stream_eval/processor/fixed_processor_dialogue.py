@@ -15,7 +15,7 @@ from simulstream.server.speech_processors.incremental_output import (
 from st_backbone.model import SpeechEncoderNotReadyError
 
 from stream_eval.processor.base_processor import (
-    BaseSwiftSTChunkProcessor,
+    BaseSimPOTransChunkProcessor,
     _empty_output,
     _load_model_config,
     _make_decode_config,
@@ -31,7 +31,7 @@ _INVALID_TRANSLATION_MARKERS = ("[Music]", "[Speaker]", "（音乐）")
 _HISTORY_POLICIES = {"none", "soft", "punctuation", "fixed", "kv"}
 
 __all__ = [
-    "SwiftSTChunkProcessor",
+    "SimPOTransChunkProcessor",
     "_empty_output",
     "_load_model_config",
     "_make_decode_config",
@@ -45,8 +45,8 @@ def _ends_with_terminal_punctuation(text: str) -> bool:
     return stripped.endswith((".", "!", "?", "。", "！", "？"))
 
 
-class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
-    """Chunk-by-chunk SwiftST decoding with dialogue-style KV cache."""
+class SimPOTransChunkProcessor(BaseSimPOTransChunkProcessor):
+    """Chunk-by-chunk SimPOTrans decoding with dialogue-style KV cache."""
 
     def __init__(self, config: SimpleNamespace) -> None:
         super().__init__(config)
@@ -102,7 +102,7 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
     @torch.no_grad()
     def process_chunk(self, waveform: np.float32) -> IncrementalOutput:
         if self._model is None or self._device is None:
-            raise RuntimeError("SwiftST model is not loaded.")
+            raise RuntimeError("SimPOTrans model is not loaded.")
 
         if waveform.size == 0:
             return _empty_output()
@@ -150,11 +150,11 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
         if not text:
             return _empty_output()
         if _has_invalid_translation_marker(text):
-            logger.debug("Dropping SwiftST dialogue turn due to invalid marker: %r", text[:80])
+            logger.debug("Dropping SimPOTrans dialogue turn due to invalid marker: %r", text[:80])
             return _empty_output()
         if self._has_dialogue_ngram_repetition(text):
             logger.debug(
-                "Dropping SwiftST dialogue turn due to repeated %d-gram: %r",
+                "Dropping SimPOTrans dialogue turn due to repeated %d-gram: %r",
                 _DIALOGUE_REPETITION_NGRAM,
                 text[:80],
             )
@@ -245,7 +245,7 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
     ) -> None:
         if self._speech_context_seconds + chunk_seconds > self.max_speech_context_seconds:
             logger.debug(
-                "Resetting SwiftST dialogue context: "
+                "Resetting SimPOTrans dialogue context: "
                 "speech_context_seconds=%.3f, next_chunk_seconds=%.3f, "
                 "max_speech_context_seconds=%.3f, kv_cache_len=%d, "
                 "history_turns=%d, uncommitted_samples=%d.",
@@ -282,7 +282,7 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
                 self._drop_oldest_speech_chunk()
         elif self._speech_context_seconds + chunk_seconds > self.max_speech_context_seconds:
             logger.debug(
-                "Resetting SwiftST speech context only: "
+                "Resetting SimPOTrans speech context only: "
                 "speech_context_seconds=%.3f, next_chunk_seconds=%.3f, "
                 "max_speech_context_seconds=%.3f, kv_cache_len=%d, "
                 "history_turns=%d, uncommitted_samples=%d.",
@@ -442,7 +442,7 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
         dialogue_context_seconds = self._dialogue_context_seconds
         self.clear()
         logger.debug(
-            "Reset SwiftST dialogue context: reason=%s, "
+            "Reset SimPOTrans dialogue context: reason=%s, "
             "speech_context_seconds=%.3f, unprocessed_seconds=%.3f, "
             "kv_cache_len=%d, history_turns=%d, history_words=%d, "
             "dialogue_context_seconds=%.3f, extra=%s.",
