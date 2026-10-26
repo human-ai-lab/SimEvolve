@@ -3,6 +3,7 @@
 import ast
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -24,7 +25,15 @@ PATTERNS = {
 def main():
     failures = []
     manifest = json.loads((ROOT / 'RELEASE_MANIFEST.json').read_text())
-    files = {str(p.relative_to(ROOT)): p for p in ROOT.rglob('*') if p.is_file() or p.is_symlink()}
+    files = {}
+    for directory, dirs, names in os.walk(ROOT):
+        # A fresh clone has local Git metadata; it is not part of the snapshot.
+        if Path(directory) == ROOT:
+            dirs[:] = [name for name in dirs if name != '.git']
+            names = [name for name in names if name != '.git']
+        for name in names + [name for name in dirs if (Path(directory) / name).is_symlink()]:
+            path = Path(directory) / name
+            files[str(path.relative_to(ROOT))] = path
     if set(files) != set(manifest) | {'RELEASE_MANIFEST.json'}:
         failures.append('File inventory differs from RELEASE_MANIFEST.json')
     counts = {'python': 0, 'shell': 0}

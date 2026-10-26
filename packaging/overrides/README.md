@@ -26,6 +26,7 @@ directory. Install `uv`, Git, Bash, Zsh, and Python 3.10 on Linux. GPU workflows
 need an NVIDIA driver compatible with the PyTorch environment in `uv.lock`.
 
 ```bash
+git clone https://github.com/Tan-ht/SimPOTrans.git
 cd SimPOTrans
 bash scripts/fetch_third_party.sh
 uv sync --frozen
