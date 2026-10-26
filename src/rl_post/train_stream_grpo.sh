@@ -21,33 +21,33 @@ Optional environment variables:
   CONFIG_FILE                         Default: src/rl_post/config.yaml
   ST_CONFIG_FILE                      Default: src/st_backbone/config.yaml
   DATA_ROOT                           Default: data
-  OUTPUT_DIR                          Default: checkpoints/multilingual/<wandb_name>_grpo
+  OUTPUT_DIR                          Default: checkpoints/multilingual/<wandb_name>
   MANIFEST_LIST                       Default: <OUTPUT_DIR>/multilingual_sources.tsv
   SAMPLING_ALPHA                      Multilingual sampling alpha. Default: 0.5
   SAMPLING_UNIT                       lang_pair or source. Default: lang_pair
   CHUNK_SIZE_SECONDS                  Streaming chunk size in seconds. Default: 2.0
-  MAX_NUM_FRAMES_PER_BATCH            Dynamic rollout source-frame budget. Default: 200000
-  ROLLOUT_BATCH_SIZE                  Max utterances per rollout step. Default: 4
-  GROUP_SIZE                          Candidates per utterance. Default: 6
-  MAX_STEPS                           Total optimizer update steps. Default: 10000
+  MAX_NUM_FRAMES_PER_BATCH            Dynamic rollout source-frame budget. Default: 400000
+  ROLLOUT_BATCH_SIZE                  Max utterances per rollout step. Default: 12
+  GROUP_SIZE                          Candidates per utterance. Default: 8
+  MAX_STEPS                           Total optimizer update steps. Default: 20000
   UPDATE_EPOCHS                       Default: 10
-  LOGPROB_MICRO_BATCH_SIZE            Default: 4
+  LOGPROB_MICRO_BATCH_SIZE            Default: 2
   USE_REFERENCE_MODEL                 Load reference model for KL. Default: false
   USE_KL                              Apply KL penalty. Default: same as USE_REFERENCE_MODEL
   KL_COEF                             Default: 0.02, ignored when USE_KL=false or USE_REFERENCE_MODEL=false
   LR                                  Default: 5.0e-6
-  VALIDATE_EVERY_N_STEPS              Default: 400
+  VALIDATE_EVERY_N_STEPS              Default: 500
   VALIDATION_NUM_SAMPLES              Default: 1000
   RESUME_MODE                         allow, never, or require. Default: allow
   RESUME_FROM                         Optional checkpoint dir or training_state.pt path. Default: auto
-  USE_MONOTONICITY_REWARD             Enable monotonicity reward: 0 or 1. Default: 0
-  USE_REPETITION_REWARD               Enable adjacent-chunk n-gram repetition penalty: 0 or 1. Default: 0
+  USE_MONOTONICITY_REWARD             Enable monotonicity reward: 0 or 1. Default: 1
+  USE_REPETITION_REWARD               Enable adjacent-chunk n-gram repetition penalty: 0 or 1. Default: 1
   USE_EOS_BONUS_REWARD                Enable EOS-only chunk bonus: 0 or 1. Default: 0
   MONOTONICITY_COEF                   Low-monotonicity penalty coefficient. Default: 0.2
   MONOTONICITY_THRESHOLD              Penalize monotonicity below this value. Default: 0.9
   AWESOME_ALIGN_COMMAND                Optional Awesome Align command template. Default: auto/submodule fallback
   REPETITION_COEF                     Default: 0.05
-  EOS_BONUS_COEF                      Default: 0.05
+  EOS_BONUS_COEF                      Default: 0.01
   SPEECH_ENCODER_BACKEND              Optional: whisper or whisper_rt. Default: ST config value
   WHISPER_RT_MODEL                    Optional WhisperRT model size/checkpoint. Default: large-v2
   WHISPER_RT_CHUNK_SIZE_MS            Optional WhisperRT chunk size in milliseconds. Default: 300
@@ -106,8 +106,8 @@ OUTPUT_DIR="${OUTPUT_DIR:-${ROOT_PATH}/checkpoints/multilingual/${wandb_name}}"
 MANIFEST_LIST="${MANIFEST_LIST:-${OUTPUT_DIR}/multilingual_sources.tsv}"
 COMET_PYTHON="${COMET_PYTHON:-${ROOT_PATH}/.comet-venv/bin/python}"
 COMET_REQUEST_SIZE="${COMET_REQUEST_SIZE:-128}"
-USE_MONOTONICITY_REWARD="${USE_MONOTONICITY_REWARD:-0}"
-USE_REPETITION_REWARD="${USE_REPETITION_REWARD:-0}"
+USE_MONOTONICITY_REWARD="${USE_MONOTONICITY_REWARD:-1}"
+USE_REPETITION_REWARD="${USE_REPETITION_REWARD:-1}"
 USE_EOS_BONUS_REWARD="${USE_EOS_BONUS_REWARD:-0}"
 REWARD_SCORER="${REWARD_SCORER:-xcomet}"
 if [[ "${USE_MONOTONICITY_REWARD}" == "1" || "${USE_REPETITION_REWARD}" == "1" || "${USE_EOS_BONUS_REWARD}" == "1" ]]; then

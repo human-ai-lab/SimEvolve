@@ -39,6 +39,12 @@ tts:
         label: Default
         prompt_wav: ""
         prompt_text: ""
+      - id: Frieda
+        label: Frieda
+        prompts:
+          de:
+              prompt_wav: "src/tts/prompt/de/Frieda.wav"
+              prompt_text: "src/tts/prompt/de/Frieda.txt"
       - id: lucy
         label: Lucy
         prompts:

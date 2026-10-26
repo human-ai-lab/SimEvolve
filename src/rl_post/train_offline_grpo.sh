@@ -21,7 +21,7 @@ Optional environment variables:
   CONFIG_FILE                         Default: src/rl_post/offline_config.yaml
   ST_CONFIG_FILE                      Default: src/st_backbone/config.yaml
   DATA_ROOT                           Default: data
-  OUTPUT_DIR                          Default: checkpoints/multilingual/<wandb_name>_offline_grpo
+  OUTPUT_DIR                          Default: checkpoints/multilingual/<wandb_name>
   MANIFEST_LIST                       Default: <OUTPUT_DIR>/multilingual_sources.tsv
   SAMPLING_ALPHA                      Multilingual sampling alpha. Default: 0.5
   SAMPLING_UNIT                       lang_pair or source. Default: lang_pair
