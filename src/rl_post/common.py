@@ -153,7 +153,7 @@ def init_wandb(cfg: dict[str, Any]) -> Any | None:
 
     return wandb.init(
         entity=wandb_cfg.get("entity"),
-        project=wandb_cfg.get("project", "SwiftST"),
+        project=wandb_cfg.get("project", "SimPOTrans"),
         name=wandb_cfg.get("run_name"),
         group=wandb_cfg.get("group"),
         job_type=wandb_cfg.get("job_type", "rl_post"),
@@ -169,7 +169,10 @@ def log_wandb(run: Any | None, metrics: dict[str, float], step: int) -> None:
 
 
 def load_model(cfg: dict[str, Any], device: torch.device) -> STModel:
-    model_cfg = load_model_config(Path(cfg["model"]["config_path"]))
+    model_cfg = load_model_config(
+        Path(cfg["model"]["config_path"]),
+        cfg.get("model", {}).get("config_overrides"),
+    )
     model_cfg.torch_dtype = str(cfg["model"].get("dtype", model_cfg.torch_dtype))
     model = create_st_model(model_cfg)
     checkpoint = cfg["model"].get("checkpoint")
@@ -209,10 +212,14 @@ def set_policy_train_mode(model: STModel) -> None:
         model.audio_encoder.eval()
 
 
-def load_model_config(path: Path) -> STModelConfig:
+def load_model_config(
+    path: Path, runtime_overrides: dict[str, Any] | None = None
+) -> STModelConfig:
     with path.expanduser().open("r", encoding="utf-8") as f:
         raw = yaml.safe_load(f) or {}
     overrides = dict(raw.get("model", raw).get("config_overrides", raw.get("model", raw)) or {})
+    if runtime_overrides:
+        overrides.update(dict(runtime_overrides))
     if overrides.get("lora") is not None:
         overrides["lora"] = LoraConfigSection(**overrides["lora"])
     if overrides.get("decode") is not None:

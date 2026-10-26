@@ -1,1 +1,1 @@
-"""Streaming evaluation utilities for SwiftST."""
+"""Streaming evaluation utilities for SimPOTrans."""

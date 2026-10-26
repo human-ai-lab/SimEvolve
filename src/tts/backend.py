@@ -167,7 +167,7 @@ class SubprocessTTSBackend:
         self._stderr_file = tempfile.NamedTemporaryFile(
             "w+",
             encoding="utf-8",
-            prefix="swiftst-tts-worker-",
+            prefix="simpotrans-tts-worker-",
             suffix=".log",
             delete=False,
         )

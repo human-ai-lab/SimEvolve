@@ -1,1 +1,1 @@
-"""Standalone SwiftST fixed-dialogue demo server."""
+"""Standalone SimPOTrans fixed-dialogue demo server."""

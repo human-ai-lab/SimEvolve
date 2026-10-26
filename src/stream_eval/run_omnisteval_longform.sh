@@ -4,16 +4,19 @@ set -euo pipefail
 usage() {
     cat <<'EOF'
 Usage:
-  zsh OmniSTEval/eval_longform.sh <result_dir> [src_lang] [tgt_lang] [eval_data] [device]
+  zsh src/stream_eval/run_omnisteval_longform.sh <result_dir> [src_lang] [tgt_lang] [eval_data] [device]
 
 Example:
-  zsh OmniSTEval/eval_longform.sh exp_results/stream_results/en-zh/simulsense_comet-mono-rep
-  zsh OmniSTEval/eval_longform.sh exp_results/stream_results/en-zh/simulsense_comet-mono-rep en zh stream_eval_acl cpu
+  zsh src/stream_eval/run_omnisteval_longform.sh exp_results/stream_results/en-zh/simulsense_comet-mono-rep
+  zsh src/stream_eval/run_omnisteval_longform.sh exp_results/stream_results/en-zh/simulsense_comet-mono-rep en zh stream_eval_acl cpu
 
 Environment overrides:
   OMNISTEVAL_BIN=OmniSTEval/.venv/bin/omnisteval
   RUN_COMET=1
   COMET_MODEL=Unbabel/XCOMET-XL
+  RUN_METRICX=1
+  METRICX_MODEL=google/metricx-24-hybrid-xxl-v2p6-bfloat16
+  METRICX_BATCH_SIZE=1
   CHAR_LEVEL=auto
   OFFSET_DELAYS=0
 
@@ -37,7 +40,7 @@ fi
 
 SCRIPT_PATH=${(%):-%x}
 SCRIPT_DIR=${SCRIPT_PATH:A:h}
-ROOT_PATH=$(cd "${SCRIPT_DIR}/.." && pwd)
+ROOT_PATH=$(cd "${SCRIPT_DIR}/../.." && pwd)
 
 result_arg=$1
 if [[ "${result_arg}" = /* ]]; then
@@ -59,7 +62,7 @@ infer_lang_pair() {
 
     local part
     for part in "${parts[@]}"; do
-        if [[ "${part}" =~ '^[[:alpha:]][[:alnum:]_]*-[[:alpha:]][[:alnum:]_-]*$' ]]; then
+        if [[ "${part}" == *-* && -d "${ROOT_PATH}/data/evaluation_data/${part}" ]]; then
             echo "${part}"
             return 0
         fi
@@ -84,7 +87,7 @@ fi
 eval_data=${4:-stream_eval_acl}
 device=${5:-cpu}
 
-omnisteval_bin=${OMNISTEVAL_BIN:-${SCRIPT_DIR}/.venv/bin/omnisteval}
+omnisteval_bin=${OMNISTEVAL_BIN:-${ROOT_PATH}/OmniSTEval/.venv/bin/omnisteval}
 if [[ "${omnisteval_bin}" != /* ]]; then
     omnisteval_bin=${ROOT_PATH}/${omnisteval_bin}
 fi
@@ -112,7 +115,13 @@ case "${device}" in
 esac
 
 eval_data_path=${ROOT_PATH}/data/evaluation_data/${src_lang}-${tgt_lang}/${eval_data}
-speech_segmentation=${eval_data_path}/acl6060.yaml
+segmentation_yaml_files=("${eval_data_path}"/*.yaml(N.))
+if (( ${#segmentation_yaml_files[@]} != 1 )); then
+    echo "Expected exactly one speech segmentation *.yaml in ${eval_data_path}, found ${#segmentation_yaml_files[@]}." >&2
+    exit 1
+fi
+
+speech_segmentation=${segmentation_yaml_files[1]}
 ref_sentences_file=${eval_data_path}/tgt_segments.txt
 source_sentences_file=${eval_data_path}/src_segments.txt
 
@@ -124,9 +133,14 @@ for required_file in "${speech_segmentation}" "${ref_sentences_file}"; do
 done
 
 run_comet=${RUN_COMET:-1}
-if [[ "${run_comet}" == "1" && ! -f "${source_sentences_file}" ]]; then
-    echo "Missing required COMET source file: ${source_sentences_file}" >&2
-    echo "Set RUN_COMET=0 to skip COMET scoring." >&2
+run_metricx=${RUN_METRICX:-1}
+if [[ ( "${run_comet}" == "1" || "${run_metricx}" == "1" ) && ! -f "${source_sentences_file}" ]]; then
+    echo "Missing required source file for COMET/MetricX: ${source_sentences_file}" >&2
+    echo "Set RUN_COMET=0 and RUN_METRICX=0 to run without source-aware metrics." >&2
+    exit 1
+fi
+if [[ "${run_metricx}" != "0" && "${run_metricx}" != "1" ]]; then
+    echo "Unsupported RUN_METRICX='${run_metricx}'. Use 1 or 0." >&2
     exit 1
 fi
 
@@ -195,7 +209,7 @@ fi
 point_dirs=("${result_dir}"/*(N/))
 if (( ${#point_dirs[@]} == 0 )); then
     echo "No experiment point directories found under: ${result_dir}" >&2
-    echo "Expected direct subdirectories containing one non-empty *.jsonl and one *.processor.yaml." >&2
+    echo "Expected direct subdirectories containing one non-empty *.jsonl and one processor yaml (*.processor.yaml or processor.yaml)." >&2
     exit 1
 fi
 
@@ -205,13 +219,14 @@ echo "src=${src_lang}, tgt=${tgt_lang}, eval_data=${eval_data}, device=${device}
 echo "speech_segmentation=${speech_segmentation}"
 echo "ref_sentences_file=${ref_sentences_file}"
 echo "run_comet=${run_comet}"
+echo "run_metricx=${run_metricx}"
 if [[ "${run_comet}" == "1" ]]; then
     echo "comet_model=${comet_model}"
 fi
 echo
 for point_dir in "${point_dirs[@]}"; do
     jsonl_files=("${point_dir}"/*.jsonl(N.))
-    yaml_files=("${point_dir}"/*.processor.yaml(N.))
+    yaml_files=("${point_dir}"/*.processor.yaml(N.) "${point_dir}"/processor.yaml(N.))
 
     nonempty_jsonl_files=()
     local_file=
@@ -227,7 +242,7 @@ for point_dir in "${point_dirs[@]}"; do
     fi
 
     if (( ${#yaml_files[@]} != 1 )); then
-        echo "Expected exactly one *.processor.yaml in ${point_dir}, found ${#yaml_files[@]}." >&2
+        echo "Expected exactly one processor yaml (*.processor.yaml or processor.yaml) in ${point_dir}, found ${#yaml_files[@]}." >&2
         exit 1
     fi
 
@@ -255,3 +270,11 @@ for point_dir in "${point_dirs[@]}"; do
 done
 
 echo "Done. OmniSTEval outputs were written under each experiment point's omnisteval_longform directory."
+
+if [[ "${run_metricx}" == "1" ]]; then
+    METRICX_SOURCE_SENTENCES_FILE="${source_sentences_file}" \
+        zsh "${ROOT_PATH}/src/analysis/run_metricx_eval.sh" \
+            "${result_dir}" "${device}"
+else
+    echo "MetricX-24 skipped (RUN_METRICX=${run_metricx})."
+fi

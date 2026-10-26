@@ -13,44 +13,31 @@ from simuleval.agents import SpeechToTextAgent
 from simuleval.agents.actions import ReadAction, WriteAction
 from simuleval.agents.states import AgentStates
 from simuleval.utils import entrypoint
-from transformers import StoppingCriteriaList
 
-from st_backbone.model import (
-    DecodeConfig,
-    StopOnTokens,
-    _decode_generation_kwargs,
-    create_st_model,
-)
-from stream_eval.processor.fixed_processor_dialogue import (
-    _load_model_config,
-    _make_decode_config,
-    _normalize_incremental_text,
-    _resolve_checkpoint_path,
-)
+from stream_eval.processor.fixed_processor_dialogue import SimPOTransChunkProcessor
 from simulstream.server.speech_processors import SAMPLE_RATE
 
 logger = logging.getLogger(__name__)
 
 
 @entrypoint
-class SwiftSTFixedPolicy(SpeechToTextAgent):
-    """SimulEval speech-to-text policy using SwiftST prefix continuation."""
+class SimPOTransFixedPolicy(SpeechToTextAgent):
+    """SimulEval speech-to-text policy backed by SimPOTransChunkProcessor."""
 
-    _model: ClassVar[torch.nn.Module | None] = None
-    _model_device: ClassVar[torch.device | None] = None
-    _decode_config: ClassVar[DecodeConfig | None] = None
     _loaded_signature: ClassVar[tuple | None] = None
 
     def __init__(self, args: Namespace) -> None:
         self.source_language = args.source_language
         self.target_language = args.target_language
-        self._speech_context_audio: torch.Tensor | None = None
         self._processed_source_samples = 0
-        self._history_text: list[str] = []
         self._finished = False
+        self.processor = None
 
         super().__init__(args)
-        self._load_model(args)
+
+        self.processor_config = self._make_processor_config(args)
+        self._load_processor_model(args, self.processor_config)
+        self.processor = SimPOTransChunkProcessor(self.processor_config)
 
     @staticmethod
     def add_args(parser: ArgumentParser) -> None:
@@ -59,70 +46,90 @@ class SwiftSTFixedPolicy(SpeechToTextAgent):
         parser.add_argument("--source-language", "--source-lang", default="en")
         parser.add_argument("--target-language", "--target-lang", default="zh")
         parser.add_argument("--prompt-path", default=None)
+        parser.add_argument("--history-selection-policy", default="none")
+        parser.add_argument("--max-speech-context-seconds", type=float, default=30.0)
+        parser.add_argument("--soft-speech-context-reset-seconds", type=float, default=20.0)
+        parser.add_argument("--fixed-history-words", type=int, default=100)
+        parser.add_argument("--speech-context-policy", default="fixed_duration")
+        parser.add_argument("--llm-context-turns", type=int, default=None)
+        parser.add_argument("--llm-raw-kv-cache", action="store_true", default=False)
         parser.add_argument("--beam-size", type=int, default=4)
         parser.add_argument("--max-new-tokens", type=int, default=128)
+        parser.add_argument("--do-sample", action="store_true", default=False)
+        parser.add_argument("--temperature", type=float, default=0.0)
+        parser.add_argument("--top-p", type=float, default=None)
+        parser.add_argument("--top-k", type=int, default=None)
+
+    @staticmethod
+    def _make_processor_config(args: Namespace) -> SimpleNamespace:
+        model_overrides = {}
+        if args.prompt_path:
+            model_overrides["prompt_path"] = Path(args.prompt_path)
+
+        decode = {
+            "beam_num": args.beam_size,
+            "max_new_tokens": args.max_new_tokens,
+            "do_sample": bool(args.do_sample),
+            "temperature": args.temperature,
+            "top_p": args.top_p,
+            "top_k": args.top_k,
+        }
+
+        return SimpleNamespace(
+            model_config=args.model_config,
+            model_config_overrides=model_overrides,
+            checkpoint=args.checkpoint,
+            source_language=args.source_language,
+            target_language=args.target_language,
+            device=args.device,
+            history_selection_policy=args.history_selection_policy,
+            max_speech_context_seconds=args.max_speech_context_seconds,
+            soft_speech_context_reset_seconds=args.soft_speech_context_reset_seconds,
+            fixed_history_words=args.fixed_history_words,
+            speech_context_policy=args.speech_context_policy,
+            llm_context_turns=args.llm_context_turns,
+            llm_raw_kv_cache=bool(args.llm_raw_kv_cache),
+            decode=decode,
+        )
 
     @classmethod
-    def _load_model(cls, args: Namespace) -> None:
+    def _load_processor_model(cls, args: Namespace, config: SimpleNamespace) -> None:
         signature = (
             Path(args.model_config).expanduser().as_posix(),
             Path(args.checkpoint).expanduser().as_posix() if args.checkpoint else None,
-            args.prompt_path,
+            Path(args.prompt_path).expanduser().as_posix() if args.prompt_path else None,
             args.device,
             args.beam_size,
             args.max_new_tokens,
+            bool(args.do_sample),
+            args.temperature,
+            args.top_p,
+            args.top_k,
+            bool(args.llm_raw_kv_cache),
         )
-        if cls._model is not None and cls._loaded_signature == signature:
-            return
-
-        config = SimpleNamespace(model_config=args.model_config)
-        if args.prompt_path:
-            config.model_config_overrides = {"prompt_path": Path(args.prompt_path)}
-
-        model_config = _load_model_config(Path(args.model_config), config)
-        model_config.decode = _make_decode_config(
-            {
-                "beam_num": args.beam_size,
-                "max_new_tokens": args.max_new_tokens,
-                "do_sample": False,
-                "temperature": 0.0,
-            },
-            model_config.decode,
-        )
-
-        device = torch.device(args.device)
-        logger.info("Loading SwiftST model on %s.", device)
-        model = create_st_model(model_config)
-
-        if args.checkpoint:
-            checkpoint_path = _resolve_checkpoint_path(Path(args.checkpoint))
-            state = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
-            model.load_state_dict(state, strict=True)
-            logger.info("Loaded SwiftST checkpoint: %s", checkpoint_path)
-
-        model.to(device)
-        model.eval()
-
-        cls._model = model
-        cls._model_device = device
-        cls._decode_config = model_config.decode
-        cls._loaded_signature = signature
+        if cls._loaded_signature != signature:
+            SimPOTransChunkProcessor._model = None
+            SimPOTransChunkProcessor._device = None
+            SimPOTransChunkProcessor._decode_config = None
+            SimPOTransChunkProcessor.load_model(config)
+            cls._loaded_signature = signature
+        else:
+            SimPOTransChunkProcessor.load_model(config)
 
     def to(self, device: str, *args, **kwargs) -> None:
-        if self._model is None:
-            return
-
+        del args, kwargs
         target_device = torch.device(device)
-        if self._model_device != target_device:
-            self._model.to(target_device)
-            self.__class__._model_device = target_device
+        model = SimPOTransChunkProcessor._model
+        if model is not None and SimPOTransChunkProcessor._device != target_device:
+            model.to(target_device)
+            SimPOTransChunkProcessor._device = target_device
 
     def reset(self) -> None:
         super().reset()
-        self._speech_context_audio = None
         self._processed_source_samples = 0
-        self._history_text.clear()
         self._finished = False
+        if self.processor is not None:
+            self.processor.clear()
 
     @torch.no_grad()
     def policy(self, states: AgentStates | None = None):
@@ -130,48 +137,33 @@ class SwiftSTFixedPolicy(SpeechToTextAgent):
         if self._finished:
             return WriteAction("", finished=True)
 
-        source_samples = states.source
-        if len(source_samples) <= self._processed_source_samples:
-            if states.source_finished:
-                self._finished = True
-                return WriteAction("", finished=True)
-            return ReadAction()
-
-        chunk = source_samples[self._processed_source_samples :]
-        self._processed_source_samples = len(source_samples)
-        self._append_chunk(chunk, states.source_sample_rate or SAMPLE_RATE)
-
-        if self._speech_context_audio is None or self._speech_context_audio.numel() == 0:
-            if states.source_finished:
-                self._finished = True
-                return WriteAction("", finished=True)
-            return ReadAction()
-
-        if self._model is None:
-            raise RuntimeError("SwiftST model is not loaded.")
-
-        tokens = self._generate_continuation(self._speech_context_audio)
-        text = _normalize_incremental_text(
-            self._model.decode(tokens)[0],
-            self.target_language,
-        )
-        if text:
-            self._history_text.append(text)
-            finished = bool(states.source_finished)
-            if finished:
-                self._finished = True
-            return WriteAction(text, finished=finished)
+        output_text = self._process_new_source(states)
+        if output_text:
+            return WriteAction(output_text, finished=False)
 
         if states.source_finished:
+            final_text = self.processor.end_of_stream().new_string
             self._finished = True
-            return WriteAction("", finished=True)
+            self.processor.clear()
+            return WriteAction(final_text, finished=True)
 
         return ReadAction()
 
-    def _append_chunk(self, chunk: list[float], sample_rate: int) -> None:
-        if self._model_device is None:
-            raise RuntimeError("SwiftST model is not loaded.")
+    def _process_new_source(self, states: AgentStates) -> str:
+        source_samples = states.source
+        if len(source_samples) <= self._processed_source_samples:
+            return ""
 
+        chunk = source_samples[self._processed_source_samples :]
+        self._processed_source_samples = len(source_samples)
+        waveform = self._chunk_to_waveform(chunk, states.source_sample_rate or SAMPLE_RATE)
+        if waveform.size == 0:
+            return ""
+
+        return self.processor.process_chunk(waveform).new_string
+
+    @staticmethod
+    def _chunk_to_waveform(chunk: list[float], sample_rate: int) -> np.ndarray:
         audio = torch.from_numpy(np.asarray(chunk, dtype=np.float32))
         if audio.ndim > 1:
             audio = audio.mean(dim=-1)
@@ -179,64 +171,4 @@ class SwiftSTFixedPolicy(SpeechToTextAgent):
         if sample_rate != SAMPLE_RATE:
             audio = F.resample(audio, sample_rate, SAMPLE_RATE)
 
-        audio = audio.to(self._model_device)
-        self._speech_context_audio = (
-            audio
-            if self._speech_context_audio is None
-            else torch.cat([self._speech_context_audio, audio], dim=0)
-        )
-    @torch.no_grad()
-    def _generate_continuation(self, speech_audio: torch.Tensor) -> torch.Tensor:
-        if self._model is None:
-            raise RuntimeError("SwiftST model is not loaded.")
-
-        speech_embeds = self._model.forward_adaptor(
-            self._model.encode_speech(
-                [speech_audio],
-            )
-        )
-        prompts = self._model._render_prompts(
-            [self.source_language], [self.target_language]
-        )
-        tokenized = self._model._tokenize_prompts(prompts)
-        wrapped_embeds = self._model.wrap_prompt(speech_embeds, tokenized)
-
-        prefix = self._assistant_prefix()
-        if prefix:
-            prefix_ids = self._model.llm_tokenizer(
-                prefix,
-                add_special_tokens=False,
-                return_tensors="pt",
-            ).input_ids.to(self._model.device)
-            if prefix_ids.numel() > 0:
-                prefix_embeds = self._model.llm.get_input_embeddings()(prefix_ids)
-                wrapped_embeds = torch.cat([wrapped_embeds, prefix_embeds], dim=1)
-
-        cfg = self._decode_config or self._model.decode_config
-        stopping = StoppingCriteriaList([StopOnTokens([self._model.eos_token_id])])
-
-        outputs = self._model.llm.generate(
-            inputs_embeds=wrapped_embeds,
-            eos_token_id=[self._model.eos_token_id],
-            pad_token_id=self._model.llm_tokenizer.pad_token_id,
-            stopping_criteria=stopping,
-            max_new_tokens=cfg.max_new_tokens,
-            num_beams=cfg.beam_num,
-            do_sample=False,
-            min_length=cfg.min_length,
-            return_dict_in_generate=True,
-            output_logits=True,
-            **_decode_generation_kwargs(cfg),
-        )
-
-        return outputs.sequences
-
-    def _assistant_prefix(self) -> str:
-        if not self._history_text:
-            return ""
-
-        if self.target_language in {"ja", "ko", "zh", "zh-cn", "zh-tw"}:
-            return "".join(self._history_text)
-
-        return " ".join(token for token in self._history_text if token) + " "
-
+        return audio.cpu().numpy().astype(np.float32, copy=False)

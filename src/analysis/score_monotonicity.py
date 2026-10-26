@@ -111,7 +111,7 @@ def _resolve_awesome_align_args(args: list[str]) -> tuple[list[str], dict[str, s
         return args, None
 
     candidates = []
-    env_source_dir = os.environ.get("SWIFTST_AWESOME_ALIGN_DIR")
+    env_source_dir = os.environ.get("SIMPOTRANS_AWESOME_ALIGN_DIR")
     if env_source_dir:
         candidates.append(Path(env_source_dir))
     candidates.extend([
@@ -129,15 +129,15 @@ def _resolve_awesome_align_args(args: list[str]) -> tuple[list[str], dict[str, s
 
     searched = ", ".join(str(path) for path in candidates)
     raise RuntimeError(
-        "Awesome Align executable was not found on PATH, and the SwiftST "
+        "Awesome Align executable was not found on PATH, and the SimPOTrans "
         f"submodule fallback was not available. Searched: {searched}. "
         "Run `git submodule update --init --recursive`, install awesome-align, "
-        "or set SWIFTST_AWESOME_ALIGN_DIR/--awesome-align-command."
+        "or set SIMPOTRANS_AWESOME_ALIGN_DIR/--awesome-align-command."
     )
 
 
 def _run_awesome_align(command_template: str, pairs: list[tuple[list[str], list[str]]]) -> list[list[tuple[int, int]]]:
-    with tempfile.TemporaryDirectory(prefix="swiftst-align-") as tmp_dir:
+    with tempfile.TemporaryDirectory(prefix="simpotrans-align-") as tmp_dir:
         tmp_path = Path(tmp_dir)
         input_path = tmp_path / "align_input.txt"
         output_path = tmp_path / "align_output.txt"

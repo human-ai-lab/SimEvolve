@@ -14,22 +14,33 @@ Environment overrides:
   SIMULSENSE_PATH=checkpoints/simulsense
   CHUNK_SIZE=2.0
   MAX_SPEECH_CONTEXT_SECONDS=30.0
+  SOFT_SPEECH_CONTEXT_RESET_SECONDS=20.0
   MAX_WAIT_DURATION=6.0
-  BEAM_SIZE=1
-  DO_SAMPLE=1
-  TEMPERATURE=0.3
-  TOP_P=0.9
-  TOP_K=50
-  MAX_NEW_TOKENS=64
+  DECODE=beam  # Set DECODE=sample for sampling decoding.
+  BEAM_SIZE=4
+  DO_SAMPLE=0
+  TEMPERATURE=0.0
+  TOP_P=null
+  TOP_K=null
+  MAX_NEW_TOKENS=128
+  # DECODE=sample defaults: BEAM_SIZE=1, DO_SAMPLE=1, TEMPERATURE=0.6, TOP_P=0.95, TOP_K=20
   MODEL_CONFIG=src/st_backbone/config.yaml
   INFERENCE_PROMPT=src/st_backbone/st_prompt.json
   BASE_CONFIG=src/stream_eval/config/simulsense_processor.yaml
   EXP_ROOT=exp_results/stream_results
-  PROCESSOR_NAME=SwiftST-simulsense
+  PROCESSOR_NAME=SimPOTrans-simulsense
+  RUN_OMNISTEVAL=1
+  OMNISTEVAL_BIN=OmniSTEval/.venv/bin/omnisteval
+  RUN_METRICX=1
+  METRICX_MODEL=google/metricx-24-hybrid-xxl-v2p6-bfloat16
+  RUN_COMET=1
+  COMET_MODEL=Unbabel/XCOMET-XL
+  CHAR_LEVEL=auto
+  OFFSET_DELAYS=0
 
 SimulSense evaluation defaults to a 2.0 second speech chunk; override CHUNK_SIZE to change it.
 The optional exp_name defaults to simulsense and writes final results under:
-  EXP_ROOT/<src>-<tgt>/<exp_name>/thred_<threshold>/
+  EXP_ROOT/<src>-<tgt>/<eval_data_name>/<exp_name>/thred_<threshold>/
 EOF
 }
 
@@ -58,19 +69,45 @@ fi
 
 chunk_size=${CHUNK_SIZE:-2.0}
 max_speech_context_seconds=${MAX_SPEECH_CONTEXT_SECONDS:-30.0}
+soft_speech_context_reset_seconds=${SOFT_SPEECH_CONTEXT_RESET_SECONDS:-20.0}
 max_wait_duration=${MAX_WAIT_DURATION:-6.0}
-beam_size=${BEAM_SIZE:-1}
-do_sample=${DO_SAMPLE:-1}
-temperature=${TEMPERATURE:-0.3}
-top_p=${TOP_P:-0.9}
-top_k=${TOP_K:-50}
-max_new_tokens=${MAX_NEW_TOKENS:-64}
+decode_mode=${DECODE:-${DECODE_MODE:-${decode:-beam}}}
+case "${decode_mode}" in
+    beam)
+        beam_size=${BEAM_SIZE:-4}
+        do_sample=0
+        temperature=${TEMPERATURE:-0.0}
+        top_p=${TOP_P:-null}
+        top_k=${TOP_K:-null}
+        ;;
+    sample)
+        beam_size=${BEAM_SIZE:-1}
+        do_sample=1
+        temperature=${TEMPERATURE:-0.6}
+        top_p=${TOP_P:-0.95}
+        top_k=${TOP_K:-20}
+        ;;
+    *)
+        echo "Unsupported DECODE mode: ${decode_mode}. Expected beam or sample." >&2
+        exit 2
+        ;;
+esac
+max_new_tokens=${MAX_NEW_TOKENS:-128}
 model_config=${MODEL_CONFIG:-${ROOT_PATH}/src/st_backbone/config.yaml}
 inference_prompt=${INFERENCE_PROMPT:-${ROOT_PATH}/src/st_backbone/st_prompt.json}
 base_config=${BASE_CONFIG:-${SCRIPT_DIR}/config/simulsense_processor.yaml}
 simulsense_path=${SIMULSENSE_PATH:-checkpoints/simulsense}
 exp_root=${EXP_ROOT:-${ROOT_PATH}/exp_results/stream_results}
-processor_name=${PROCESSOR_NAME:-SwiftST-simulsense}
+run_omnisteval=${RUN_OMNISTEVAL:-1}
+processor_name=${PROCESSOR_NAME:-SimPOTrans-simulsense}
+
+encoder_backend=${SPEECH_ENCODER_BACKEND:-}
+encoder_backend_norm=${encoder_backend:l}
+encoder_backend_norm=${encoder_backend_norm//-/_}
+if [[ "${encoder_backend_norm}" == "whisper_rt" || "${encoder_backend_norm}" == "whisperrt" ]]; then
+    echo "SimulSense evaluation is not compatible with the WhisperRT speech encoder; it requires a separately trained SimulSense detector for WhisperRT features." >&2
+    exit 2
+fi
 
 case "${device_arg}" in
     cpu|cuda|cuda:*)
@@ -116,14 +153,16 @@ fi
 
 export PYTHONPATH=${ROOT_PATH}/src:${PYTHONPATH:-}
 export UV_CACHE_DIR=${ROOT_PATH}/.uv-cache
-export MPLCONFIGDIR=${MPLCONFIGDIR:-/tmp/swiftst-matplotlib}
+export MPLCONFIGDIR=${MPLCONFIGDIR:-/tmp/simpotrans-matplotlib}
 mkdir -p "${MPLCONFIGDIR}"
 export SRC_LANG=${src_lang}
 export TGT_LANG=${tgt_lang}
 export RUNTIME_DEVICE=${runtime_device}
 export CHUNK_SIZE=${chunk_size}
 export MAX_SPEECH_CONTEXT_SECONDS=${max_speech_context_seconds}
+export SOFT_SPEECH_CONTEXT_RESET_SECONDS=${soft_speech_context_reset_seconds}
 export MAX_WAIT_DURATION=${max_wait_duration}
+export DECODE_MODE=${decode_mode}
 export BEAM_SIZE=${beam_size}
 export DO_SAMPLE=${do_sample}
 export TEMPERATURE=${temperature}
@@ -132,13 +171,17 @@ export TOP_K=${top_k}
 export MAX_NEW_TOKENS=${max_new_tokens}
 export MODEL_CONFIG=${model_config}
 export INFERENCE_PROMPT=${inference_prompt}
+export SPEECH_ENCODER_BACKEND=${SPEECH_ENCODER_BACKEND:-}
+export WHISPER_RT_MODEL=${WHISPER_RT_MODEL:-}
+export WHISPER_RT_CHUNK_SIZE_MS=${WHISPER_RT_CHUNK_SIZE_MS:-}
+export WHISPER_RT_MULTILINGUAL=${WHISPER_RT_MULTILINGUAL:-}
 export CKPT_PATH=${ckpt_path}
 export LATENCY_UNIT=${latency_unit}
 export SIMULSENSE_PATH_FOR_CONFIG=${simulsense_path}
 
 run_one_threshold() {
     local threshold=$1
-    local out_path=${exp_root}/${src_lang}-${tgt_lang}/${exp_name}/thred_${threshold}
+    local out_path=${exp_root}/${src_lang}-${tgt_lang}/${eval_data_name}/${exp_name}/thred_${threshold}
     local output_name=${exp_name}_thred_${threshold}
     mkdir -p "${out_path}"
 
@@ -159,9 +202,22 @@ config["target_language"] = os.environ["TGT_LANG"]
 config["device"] = os.environ["RUNTIME_DEVICE"]
 config["speech_chunk_size"] = float(os.environ["CHUNK_SIZE"])
 config["max_speech_context_seconds"] = float(os.environ["MAX_SPEECH_CONTEXT_SECONDS"])
+config["soft_speech_context_reset_seconds"] = float(
+    os.environ["SOFT_SPEECH_CONTEXT_RESET_SECONDS"]
+)
 config["max_wait_duration"] = float(os.environ["MAX_WAIT_DURATION"])
 config["model_config"] = os.environ["MODEL_CONFIG"]
-config["model_config_overrides"] = {"prompt_path": os.environ["INFERENCE_PROMPT"]}
+model_overrides = {"prompt_path": os.environ["INFERENCE_PROMPT"]}
+for env_name, key, caster in (
+    ("SPEECH_ENCODER_BACKEND", "speech_encoder_backend", str),
+    ("WHISPER_RT_MODEL", "whisper_rt_model", str),
+    ("WHISPER_RT_CHUNK_SIZE_MS", "whisper_rt_chunk_size_ms", int),
+    ("WHISPER_RT_MULTILINGUAL", "whisper_rt_multilingual", lambda value: value.lower() in {"1", "true", "yes", "y"}),
+):
+    value = os.environ.get(env_name, "")
+    if value.lower() not in {"", "none", "null"}:
+        model_overrides[key] = caster(value)
+config["model_config_overrides"] = model_overrides
 config["detokenizer_type"] = "simuleval"
 config["latency_unit"] = os.environ["LATENCY_UNIT"]
 config["simulsense_path"] = os.environ["SIMULSENSE_PATH_FOR_CONFIG"]
@@ -227,10 +283,11 @@ with open(dst_path, "w", encoding="utf-8") as f:
 PY
 
     echo "------------------------------------------------"
-    echo "SimulStream SwiftST ${processor_name} evaluation"
+    echo "SimulStream SimPOTrans ${processor_name} evaluation"
     echo "src=${src_lang}, tgt=${tgt_lang}, device=${runtime_device}, chunk=${chunk_size}s, threshold=${threshold}"
-    echo "decode=sample=${do_sample}, beam=${beam_size}, temp=${temperature}, top_p=${top_p}, top_k=${top_k}, max_new=${max_new_tokens}"
+    echo "decode=${decode_mode}, sample=${do_sample}, beam=${beam_size}, temp=${temperature}, top_p=${top_p}, top_k=${top_k}, max_new=${max_new_tokens}"
     echo "max_speech_context=${max_speech_context_seconds}s"
+    echo "soft_speech_context_reset=${soft_speech_context_reset_seconds}s"
     echo "max_wait_duration=${max_wait_duration}s"
     echo "data=${eval_data_path}"
     echo "config=${runtime_config}"
@@ -274,3 +331,12 @@ PY
 for threshold in "${thresholds[@]}"; do
     run_one_threshold "${threshold}"
 done
+
+if [[ "${run_omnisteval}" == "1" ]]; then
+    zsh "${SCRIPT_DIR}/run_omnisteval_longform.sh" "${exp_root}/${src_lang}-${tgt_lang}/${eval_data_name}/${exp_name}" "${src_lang}" "${tgt_lang}" "${eval_data_name}" "${device_arg}"
+elif [[ "${run_omnisteval}" != "0" ]]; then
+    echo "Unsupported RUN_OMNISTEVAL=${run_omnisteval}. Use 1 or 0." >&2
+    exit 2
+else
+    echo "OmniSTEval longform skipped (RUN_OMNISTEVAL=${run_omnisteval})."
+fi

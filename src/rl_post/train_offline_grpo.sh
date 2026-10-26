@@ -21,7 +21,7 @@ Optional environment variables:
   CONFIG_FILE                         Default: src/rl_post/offline_config.yaml
   ST_CONFIG_FILE                      Default: src/st_backbone/config.yaml
   DATA_ROOT                           Default: data
-  OUTPUT_DIR                          Default: checkpoints/multilingual/<wandb_name>_offline_grpo
+  OUTPUT_DIR                          Default: checkpoints/multilingual/<wandb_name>
   MANIFEST_LIST                       Default: <OUTPUT_DIR>/multilingual_sources.tsv
   SAMPLING_ALPHA                      Multilingual sampling alpha. Default: 0.5
   SAMPLING_UNIT                       lang_pair or source. Default: lang_pair
@@ -40,7 +40,12 @@ Optional environment variables:
   MAX_NEW_TOKENS                      Default: 128
   RESUME_MODE                         allow, never, or require. Default: allow
   RESUME_FROM                         Optional checkpoint dir or training_state.pt path. Default: auto
-  WANDB_PROJECT                       Default: SwiftST
+  SPEECH_ENCODER_BACKEND              Optional: whisper or whisper_rt. Default: ST config value
+  WHISPER_RT_MODEL                    Optional WhisperRT model size/checkpoint. Default: large-v2
+  WHISPER_RT_CHUNK_SIZE_MS            Optional WhisperRT chunk size in milliseconds. Default: 300
+  WHISPER_RT_MULTILINGUAL             Optional WhisperRT multilingual flag. Default: true
+  FREEZE_ENCODER                      Ignored in RL; speech encoder is always frozen
+  WANDB_PROJECT                       Default: SimPOTrans
   WANDB_MODE                          Default: online
 USAGE
 }
@@ -62,7 +67,7 @@ ROOT_PATH="${ROOT_PATH:-${0:A:h}/../..}"
 CONFIG_FILE="${CONFIG_FILE:-${ROOT_PATH}/src/rl_post/offline_config.yaml}"
 TRAIN_ENTRY="${TRAIN_ENTRY:-${ROOT_PATH}/src/rl_post/train.py}"
 ST_CONFIG_FILE="${ST_CONFIG_FILE:-${ROOT_PATH}/src/st_backbone/config.yaml}"
-WANDB_PROJECT="${WANDB_PROJECT:-SwiftST}"
+WANDB_PROJECT="${WANDB_PROJECT:-SimPOTrans}"
 SAMPLING_ALPHA="${SAMPLING_ALPHA:-0.5}"
 SAMPLING_UNIT="${SAMPLING_UNIT:-lang_pair}"
 MAX_NUM_FRAMES_PER_BATCH="${MAX_NUM_FRAMES_PER_BATCH:-400000}"
@@ -122,7 +127,7 @@ mkdir -p "${OUTPUT_DIR}"
 
 export PYTHONPATH="${ROOT_PATH}/src:${PYTHONPATH:-}"
 export UV_CACHE_DIR="${ROOT_PATH}/.uv-cache"
-export MPLCONFIGDIR="${MPLCONFIGDIR:-/tmp/swiftst-matplotlib}"
+export MPLCONFIGDIR="${MPLCONFIGDIR:-/tmp/simpotrans-matplotlib}"
 mkdir -p "${MPLCONFIGDIR}"
 
 device_value="cuda"
@@ -136,6 +141,25 @@ fi
 xcomet_visible_devices="null"
 if [[ -n "${xcomet_device}" && "${xcomet_device}" != "none" && "${xcomet_device}" != "null" ]]; then
   xcomet_visible_devices="'${xcomet_device}'"
+fi
+
+FREEZE_ENCODER=true
+
+encoder_set_args=()
+if [[ -n "${SPEECH_ENCODER_BACKEND:-}" ]]; then
+  encoder_set_args+=(--set "model.config_overrides.speech_encoder_backend='${SPEECH_ENCODER_BACKEND}'")
+fi
+if [[ -n "${WHISPER_RT_MODEL:-}" ]]; then
+  encoder_set_args+=(--set "model.config_overrides.whisper_rt_model='${WHISPER_RT_MODEL}'")
+fi
+if [[ -n "${WHISPER_RT_CHUNK_SIZE_MS:-}" ]]; then
+  encoder_set_args+=(--set "model.config_overrides.whisper_rt_chunk_size_ms=${WHISPER_RT_CHUNK_SIZE_MS}")
+fi
+if [[ -n "${WHISPER_RT_MULTILINGUAL:-}" ]]; then
+  encoder_set_args+=(--set "model.config_overrides.whisper_rt_multilingual=${WHISPER_RT_MULTILINGUAL}")
+fi
+if [[ -n "${FREEZE_ENCODER:-}" ]]; then
+  encoder_set_args+=(--set "model.config_overrides.freeze_encoder=${FREEZE_ENCODER}")
 fi
 
 set_args=(
@@ -172,13 +196,14 @@ set_args=(
   --set "wandb.run_name='${wandb_name}'"
   --set "output.dir='${OUTPUT_DIR}'"
   --set "output.resume_mode='${RESUME_MODE}'"
+  "${encoder_set_args[@]}"
 )
 
 if [[ -n "${RESUME_FROM}" ]]; then
   set_args+=(--set "output.resume_from='${RESUME_FROM}'")
 fi
 
-echo "SwiftST multilingual Offline GRPO post-training"
+echo "SimPOTrans multilingual Offline GRPO post-training"
 echo "  sources:       $#"
 echo "  manifest list: ${MANIFEST_LIST}"
 echo "  checkpoint:    ${checkpoint}"
@@ -196,6 +221,12 @@ echo "  rl device:     ${rl_device}"
 echo "  xcomet gpu:    ${xcomet_device}"
 echo "  xcomet request:${COMET_REQUEST_SIZE}"
 echo "  max frames:    ${MAX_NUM_FRAMES_PER_BATCH}"
+if [[ -n "${SPEECH_ENCODER_BACKEND:-}" ]]; then
+  echo "  encoder:       ${SPEECH_ENCODER_BACKEND}"
+fi
+if [[ -n "${FREEZE_ENCODER:-}" ]]; then
+  echo "  freeze enc:    ${FREEZE_ENCODER}"
+fi
 echo "  max utt/step:  ${ROLLOUT_BATCH_SIZE}"
 echo "  group size:    ${GROUP_SIZE}"
 echo "  update ep:     ${UPDATE_EPOCHS}"

@@ -17,6 +17,7 @@ htmlcov/
 .venv/
 .comet-venv/
 .cosyvoice-venv/
+.metricx-venv/
 .uv-cache/
 venv/
 env/
@@ -33,11 +34,11 @@ dist/
 # Training data and outputs
 data
 data/
+tests/
 checkpoints/*
 !checkpoints/.gitkeep
 outputs/
 exp_results/
-tests/*_samples/
 demo_metrics.jsonl
 runs/
 wandb/
@@ -62,5 +63,6 @@ hf_cache/
 pretrained/
 
 # External project generated files
+MetricX/
 third_party/MAGIC-TTS/*.egg-info/
 third_party/MAGIC-TTS/magictts.egg-info/

@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 
 @final
 class STTrainRecipe(Recipe):
-    """fairseq2 training recipe for the SwiftST speech-to-text model."""
+    """fairseq2 training recipe for the SimPOTrans speech-to-text model."""
 
     @override
     def register(self, container: DependencyContainer) -> None:

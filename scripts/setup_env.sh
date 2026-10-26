@@ -8,6 +8,7 @@ SKIP_SUBMODULES="${SKIP_SUBMODULES:-0}"
 SKIP_MAIN_SYNC="${SKIP_MAIN_SYNC:-0}"
 SKIP_COMET="${SKIP_COMET:-0}"
 SKIP_OMNISTEVAL="${SKIP_OMNISTEVAL:-0}"
+SKIP_METRICX="${SKIP_METRICX:-0}"
 SKIP_COSYVOICE="${SKIP_COSYVOICE:-0}"
 SKIP_COSYVOICE_MODEL="${SKIP_COSYVOICE_MODEL:-0}"
 SKIP_CLOUDFLARED="${SKIP_CLOUDFLARED:-0}"
@@ -112,7 +113,7 @@ require_command uv
 
 export PYTHON_VERSION
 
-echo "SwiftST environment setup"
+echo "SimPOTrans environment setup"
 echo "Root: ${ROOT_PATH}"
 echo "Python: ${PYTHON_VERSION}"
 
@@ -140,6 +141,12 @@ else
   echo "Skipping OmniSTEval environment setup."
 fi
 
+if ! is_enabled_skip "${SKIP_METRICX}"; then
+  run_step "Set up MetricX environment" bash scripts/setup_metricx_env.sh
+else
+  echo "Skipping MetricX environment setup."
+fi
+
 if ! is_enabled_skip "${SKIP_CLOUDFLARED}"; then
   run_step "Install cloudflared" install_cloudflared
 else
@@ -165,4 +172,4 @@ echo "  PYTHON_VERSION=3.10 bash scripts/setup_env.sh"
 echo "  SKIP_COSYVOICE_MODEL=1 bash scripts/setup_env.sh"
 echo "  SKIP_CLOUDFLARED=1 bash scripts/setup_env.sh"
 echo "  CLOUDFLARED_VERSION=2026.6.1 bash scripts/setup_env.sh"
-echo "  SKIP_COMET=1 SKIP_OMNISTEVAL=1 SKIP_COSYVOICE=1 bash scripts/setup_env.sh"
+echo "  SKIP_COMET=1 SKIP_OMNISTEVAL=1 SKIP_METRICX=1 SKIP_COSYVOICE=1 bash scripts/setup_env.sh"

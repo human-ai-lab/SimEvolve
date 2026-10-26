@@ -21,34 +21,39 @@ Optional environment variables:
   CONFIG_FILE                         Default: src/rl_post/config.yaml
   ST_CONFIG_FILE                      Default: src/st_backbone/config.yaml
   DATA_ROOT                           Default: data
-  OUTPUT_DIR                          Default: checkpoints/multilingual/<wandb_name>_grpo
+  OUTPUT_DIR                          Default: checkpoints/multilingual/<wandb_name>
   MANIFEST_LIST                       Default: <OUTPUT_DIR>/multilingual_sources.tsv
   SAMPLING_ALPHA                      Multilingual sampling alpha. Default: 0.5
   SAMPLING_UNIT                       lang_pair or source. Default: lang_pair
   CHUNK_SIZE_SECONDS                  Streaming chunk size in seconds. Default: 2.0
-  MAX_NUM_FRAMES_PER_BATCH            Dynamic rollout source-frame budget. Default: 200000
-  ROLLOUT_BATCH_SIZE                  Max utterances per rollout step. Default: 4
-  GROUP_SIZE                          Candidates per utterance. Default: 6
-  MAX_STEPS                           Total optimizer update steps. Default: 10000
+  MAX_NUM_FRAMES_PER_BATCH            Dynamic rollout source-frame budget. Default: 400000
+  ROLLOUT_BATCH_SIZE                  Max utterances per rollout step. Default: 12
+  GROUP_SIZE                          Candidates per utterance. Default: 8
+  MAX_STEPS                           Total optimizer update steps. Default: 20000
   UPDATE_EPOCHS                       Default: 10
-  LOGPROB_MICRO_BATCH_SIZE            Default: 4
+  LOGPROB_MICRO_BATCH_SIZE            Default: 2
   USE_REFERENCE_MODEL                 Load reference model for KL. Default: false
   USE_KL                              Apply KL penalty. Default: same as USE_REFERENCE_MODEL
   KL_COEF                             Default: 0.02, ignored when USE_KL=false or USE_REFERENCE_MODEL=false
   LR                                  Default: 5.0e-6
-  VALIDATE_EVERY_N_STEPS              Default: 400
+  VALIDATE_EVERY_N_STEPS              Default: 500
   VALIDATION_NUM_SAMPLES              Default: 1000
   RESUME_MODE                         allow, never, or require. Default: allow
   RESUME_FROM                         Optional checkpoint dir or training_state.pt path. Default: auto
-  USE_MONOTONICITY_REWARD             Enable monotonicity reward: 0 or 1. Default: 0
-  USE_REPETITION_REWARD               Enable adjacent-chunk n-gram repetition penalty: 0 or 1. Default: 0
+  USE_MONOTONICITY_REWARD             Enable monotonicity reward: 0 or 1. Default: 1
+  USE_REPETITION_REWARD               Enable adjacent-chunk n-gram repetition penalty: 0 or 1. Default: 1
   USE_EOS_BONUS_REWARD                Enable EOS-only chunk bonus: 0 or 1. Default: 0
   MONOTONICITY_COEF                   Low-monotonicity penalty coefficient. Default: 0.2
   MONOTONICITY_THRESHOLD              Penalize monotonicity below this value. Default: 0.9
   AWESOME_ALIGN_COMMAND                Optional Awesome Align command template. Default: auto/submodule fallback
   REPETITION_COEF                     Default: 0.05
-  EOS_BONUS_COEF                      Default: 0.05
-  WANDB_PROJECT                       Default: SwiftST
+  EOS_BONUS_COEF                      Default: 0.01
+  SPEECH_ENCODER_BACKEND              Optional: whisper or whisper_rt. Default: ST config value
+  WHISPER_RT_MODEL                    Optional WhisperRT model size/checkpoint. Default: large-v2
+  WHISPER_RT_CHUNK_SIZE_MS            Optional WhisperRT chunk size in milliseconds. Default: 300
+  WHISPER_RT_MULTILINGUAL             Optional WhisperRT multilingual flag. Default: true
+  FREEZE_ENCODER                      Ignored in RL; speech encoder is always frozen
+  WANDB_PROJECT                       Default: SimPOTrans
   WANDB_MODE                          Default: online
 USAGE
 }
@@ -70,7 +75,7 @@ ROOT_PATH="${ROOT_PATH:-${0:A:h}/../..}"
 CONFIG_FILE="${CONFIG_FILE:-${ROOT_PATH}/src/rl_post/config.yaml}"
 TRAIN_ENTRY="${TRAIN_ENTRY:-${ROOT_PATH}/src/rl_post/train.py}"
 ST_CONFIG_FILE="${ST_CONFIG_FILE:-${ROOT_PATH}/src/st_backbone/config.yaml}"
-WANDB_PROJECT="${WANDB_PROJECT:-SwiftST}"
+WANDB_PROJECT="${WANDB_PROJECT:-SimPOTrans}"
 SAMPLING_ALPHA="${SAMPLING_ALPHA:-0.5}"
 SAMPLING_UNIT="${SAMPLING_UNIT:-lang_pair}"
 CHUNK_SIZE_SECONDS="${CHUNK_SIZE_SECONDS:-2.0}"
@@ -101,8 +106,8 @@ OUTPUT_DIR="${OUTPUT_DIR:-${ROOT_PATH}/checkpoints/multilingual/${wandb_name}}"
 MANIFEST_LIST="${MANIFEST_LIST:-${OUTPUT_DIR}/multilingual_sources.tsv}"
 COMET_PYTHON="${COMET_PYTHON:-${ROOT_PATH}/.comet-venv/bin/python}"
 COMET_REQUEST_SIZE="${COMET_REQUEST_SIZE:-128}"
-USE_MONOTONICITY_REWARD="${USE_MONOTONICITY_REWARD:-0}"
-USE_REPETITION_REWARD="${USE_REPETITION_REWARD:-0}"
+USE_MONOTONICITY_REWARD="${USE_MONOTONICITY_REWARD:-1}"
+USE_REPETITION_REWARD="${USE_REPETITION_REWARD:-1}"
 USE_EOS_BONUS_REWARD="${USE_EOS_BONUS_REWARD:-0}"
 REWARD_SCORER="${REWARD_SCORER:-xcomet}"
 if [[ "${USE_MONOTONICITY_REWARD}" == "1" || "${USE_REPETITION_REWARD}" == "1" || "${USE_EOS_BONUS_REWARD}" == "1" ]]; then
@@ -170,7 +175,7 @@ mkdir -p "${OUTPUT_DIR}"
 
 export PYTHONPATH="${ROOT_PATH}/src:${PYTHONPATH:-}"
 export UV_CACHE_DIR="${ROOT_PATH}/.uv-cache"
-export MPLCONFIGDIR="${MPLCONFIGDIR:-/tmp/swiftst-matplotlib}"
+export MPLCONFIGDIR="${MPLCONFIGDIR:-/tmp/simpotrans-matplotlib}"
 mkdir -p "${MPLCONFIGDIR}"
 
 device_value="cuda"
@@ -186,6 +191,24 @@ if [[ -n "${xcomet_device}" && "${xcomet_device}" != "none" && "${xcomet_device}
   xcomet_visible_devices="'${xcomet_device}'"
 fi
 
+FREEZE_ENCODER=true
+
+encoder_set_args=()
+if [[ -n "${SPEECH_ENCODER_BACKEND:-}" ]]; then
+  encoder_set_args+=(--set "model.config_overrides.speech_encoder_backend='${SPEECH_ENCODER_BACKEND}'")
+fi
+if [[ -n "${WHISPER_RT_MODEL:-}" ]]; then
+  encoder_set_args+=(--set "model.config_overrides.whisper_rt_model='${WHISPER_RT_MODEL}'")
+fi
+if [[ -n "${WHISPER_RT_CHUNK_SIZE_MS:-}" ]]; then
+  encoder_set_args+=(--set "model.config_overrides.whisper_rt_chunk_size_ms=${WHISPER_RT_CHUNK_SIZE_MS}")
+fi
+if [[ -n "${WHISPER_RT_MULTILINGUAL:-}" ]]; then
+  encoder_set_args+=(--set "model.config_overrides.whisper_rt_multilingual=${WHISPER_RT_MULTILINGUAL}")
+fi
+if [[ -n "${FREEZE_ENCODER:-}" ]]; then
+  encoder_set_args+=(--set "model.config_overrides.freeze_encoder=${FREEZE_ENCODER}")
+fi
 
 set_args=(
   --set "model.config_path='${ST_CONFIG_FILE}'"
@@ -226,6 +249,7 @@ set_args=(
   --set "wandb.run_name='${wandb_name}'"
   --set "output.dir='${OUTPUT_DIR}'"
   --set "output.resume_mode='${RESUME_MODE}'"
+  "${encoder_set_args[@]}"
 )
 
 
@@ -237,7 +261,7 @@ if [[ -n "${RESUME_FROM}" ]]; then
   set_args+=(--set "output.resume_from='${RESUME_FROM}'")
 fi
 
-echo "SwiftST multilingual GRPO post-training"
+echo "SimPOTrans multilingual GRPO post-training"
 echo "  sources:       $#"
 echo "  manifest list: ${MANIFEST_LIST}"
 echo "  checkpoint:    ${checkpoint}"
@@ -263,6 +287,12 @@ if [[ "${USE_REPETITION_REWARD}" == "1" ]]; then
   echo "  repetition:   adjacent chunk n-gram, threshold=0.65"
 fi
 echo "  max frames:    ${MAX_NUM_FRAMES_PER_BATCH}"
+if [[ -n "${SPEECH_ENCODER_BACKEND:-}" ]]; then
+  echo "  encoder:       ${SPEECH_ENCODER_BACKEND}"
+fi
+if [[ -n "${FREEZE_ENCODER:-}" ]]; then
+  echo "  freeze enc:    ${FREEZE_ENCODER}"
+fi
 echo "  max utt/step:  ${ROLLOUT_BATCH_SIZE}"
 echo "  group size:    ${GROUP_SIZE}"
 echo "  update ep:     ${UPDATE_EPOCHS}"

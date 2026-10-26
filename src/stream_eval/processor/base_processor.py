@@ -29,8 +29,8 @@ logger = logging.getLogger(__name__)
 _CJK_LANGUAGES = {"ja", "ko", "zh", "zh-cn", "zh-tw"}
 
 
-class BaseSwiftSTChunkProcessor(SpeechProcessor):
-    """Shared SwiftST SimulStream processor plumbing.
+class BaseSimPOTransChunkProcessor(SpeechProcessor):
+    """Shared SimPOTrans SimulStream processor plumbing.
 
     Concrete processors implement their own ``process_chunk`` strategy while
     this base class owns model loading, runtime config parsing, language
@@ -57,6 +57,7 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
             getattr(config, "max_speech_context_seconds", 30.0)
         )
         self._stream_state: StreamingSTState | None = None
+        self._speech_encoder_cache_state: object | None = None
         self._speech_context_seconds = 0.0
         self._speech_context_audio: torch.Tensor | None = None
         self._history: list[str] = []
@@ -65,6 +66,11 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
     def load_model(cls, config: SimpleNamespace) -> None:
         if cls._model is not None:
             return
+
+        if bool(getattr(config, "llm_raw_kv_cache", False)):
+            from st_backbone.patch.qwen3_raw_kv import patch_qwen3_raw_kv_cache
+
+            patch_qwen3_raw_kv_cache()
 
         model_config = _load_model_config(Path(config.model_config), config)
         if hasattr(config, "decode"):
@@ -75,7 +81,7 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
 
         default_device = "cuda" if torch.cuda.is_available() else "cpu"
         device = torch.device(getattr(config, "device", default_device))
-        logger.info("Loading SwiftST model on %s.", device)
+        logger.info("Loading SimPOTrans model on %s.", device)
         model = create_st_model(model_config)
 
         checkpoint = getattr(config, "checkpoint", None) or getattr(
@@ -91,7 +97,7 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
                 weights_only=True,
             )
             model.load_state_dict(state, strict=True)
-            logger.info("Loaded SwiftST checkpoint: %s", checkpoint_path)
+            logger.info("Loaded SimPOTrans checkpoint: %s", checkpoint_path)
 
         model.to(device)
         model.eval()
@@ -121,12 +127,18 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
         self._history.clear()
 
     def _reset_speech_buffer(self) -> None:
+        current_cache = getattr(self, "_speech_encoder_cache_state", None)
+        if self._model is not None:
+            self._model.clear_speech_encoder_cache_state(current_cache)
+            self._speech_encoder_cache_state = self._model.init_speech_encoder_cache_state()
+        else:
+            self._speech_encoder_cache_state = None
         self._speech_context_seconds = 0.0
         self._speech_context_audio = None
 
     def _reset_streaming_state(self) -> None:
         if self._model is None:
-            raise RuntimeError("SwiftST model is not loaded.")
+            raise RuntimeError("SimPOTrans model is not loaded.")
 
         self._stream_state = self._model.init_streaming_state(
             src_lang=self.source_language,
@@ -144,13 +156,19 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
 
     def _copy_streaming_state(self) -> StreamingSTState:
         if self._stream_state is None:
-            raise RuntimeError("SwiftST streaming state is not initialized.")
+            raise RuntimeError("SimPOTrans streaming state is not initialized.")
         return StreamingSTState(
             past_key_values=copy.deepcopy(self._stream_state.past_key_values)
         )
 
+    def _copy_speech_encoder_cache_state(self) -> object | None:
+        return copy.deepcopy(getattr(self, "_speech_encoder_cache_state", None))
 
-SwiftSTBaseProcessor = BaseSwiftSTChunkProcessor
+    def _commit_speech_encoder_cache_state(self, state: object | None) -> None:
+        self._speech_encoder_cache_state = state
+
+
+SimPOTransBaseProcessor = BaseSimPOTransChunkProcessor
 
 
 def _empty_output() -> IncrementalOutput:
@@ -226,7 +244,7 @@ def _resolve_checkpoint_path(path: Path) -> Path:
                 f"exact shard path instead: {path}"
             )
 
-    raise FileNotFoundError(f"SwiftST checkpoint not found: {path}")
+    raise FileNotFoundError(f"SimPOTrans checkpoint not found: {path}")
 
 
 def _make_decode_config(raw: object, fallback: DecodeConfig) -> DecodeConfig:

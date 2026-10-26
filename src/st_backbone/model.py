@@ -31,6 +31,10 @@ ST_MODEL_FAMILY = "llm_sst"
 AUDIO_PLACEHOLDER_TOKEN = "<|audio_here|>"
 
 
+class SpeechEncoderNotReadyError(ValueError):
+    """Raised when a streaming encoder has not accumulated enough audio."""
+
+
 @dataclass(frozen=True)
 class WhisperFrontend:
     log_mel_spectrogram: Any
@@ -38,6 +42,40 @@ class WhisperFrontend:
     n_samples: int
     hop_length: int
     n_mels: int
+
+
+@dataclass(frozen=True)
+class WhisperRTFrontend:
+    log_mel_spectrogram: Any
+    pad_or_trim: Any
+    spectrogram_stream_factory: Any
+    n_samples: int
+    hop_length: int
+    n_mels: int
+    sample_rate: int
+    chunk_size_ms: int
+    gran: int
+    initial_gran: int
+
+
+@dataclass
+class WhisperRTStreamingState:
+    enc_kv_cache: dict[Any, Tensor] = field(default_factory=dict)
+    spectrogram_stream: Any | None = None
+    mel: Tensor | None = None
+    processed_samples: int = 0
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> "WhisperRTStreamingState":
+        return WhisperRTStreamingState(
+            enc_kv_cache={
+                key: value.detach().clone()
+                for key, value in self.enc_kv_cache.items()
+                if isinstance(value, Tensor)
+            },
+            spectrogram_stream=copy.deepcopy(self.spectrogram_stream, memo),
+            mel=None if self.mel is None else self.mel.detach().clone(),
+            processed_samples=self.processed_samples,
+        )
 
 
 @dataclass
@@ -76,6 +114,9 @@ class STModelConfig:
     tgt_lang: str = "de"
     speech_encoder_backend: str = "whisper"
     whisper_model: str = "large-v3"
+    whisper_rt_model: str = "large-v2"
+    whisper_rt_chunk_size_ms: int = 300
+    whisper_rt_multilingual: bool = True
     llm_path: str = "Qwen/Qwen3-8B"
     prompt_path: Path | None = None
     application_background: str | None = None
@@ -106,7 +147,7 @@ class StopOnTokens(StoppingCriteria):
 
 @final
 class STModel(nn.Module):
-    """Whisper encoder + LLM adaptor model for speech-to-text training."""
+    """Speech encoder + LLM adaptor model for speech-to-text training."""
 
     lang_codes = {
         "en": "English",
@@ -152,6 +193,12 @@ class STModel(nn.Module):
 
         if self.llm_tokenizer.pad_token_id is None:
             self.llm_tokenizer.pad_token = self.llm_tokenizer.eos_token
+
+    def train(self, mode: bool = True) -> STModel:
+        super().train(mode)
+        if self.config.freeze_encoder:
+            self.audio_encoder.eval()
+        return self
 
     def state_dict(
         self,
@@ -227,12 +274,19 @@ class STModel(nn.Module):
         if llm_lora_state:
             _set_llm_adapter_state_dict(self.llm, llm_lora_state)
 
-        self.llm_proj.load_state_dict(
-            _get_sub_state_dict(state_dict, "llm_proj."), strict=True, assign=assign
-        )
-        self.ln_speech.load_state_dict(
-            _get_sub_state_dict(state_dict, "ln_speech."), strict=True, assign=assign
-        )
+        try:
+            self.llm_proj.load_state_dict(
+                _get_sub_state_dict(state_dict, "llm_proj."), strict=True, assign=assign
+            )
+            self.ln_speech.load_state_dict(
+                _get_sub_state_dict(state_dict, "ln_speech."), strict=True, assign=assign
+            )
+        except RuntimeError as ex:
+            raise RuntimeError(
+                "Checkpoint speech adaptor dimensions do not match the current "
+                f"{self.config.speech_encoder_backend!r} encoder. Train a new "
+                "adaptor/LoRA checkpoint for this speech_encoder_backend."
+            ) from ex
         self._restore_checkpoint_embedding_rows(state_dict)
 
         return _IncompatibleKeys([], [])
@@ -373,6 +427,7 @@ class STModel(nn.Module):
         tgt_lang: str | None = None,
         decode_config: DecodeConfig | None = None,
         speech_encoder_cache_state: Any | None = None,
+        is_final: bool = False,
     ) -> tuple[Tensor, StreamingSTState]:
         src_lang = src_lang or self.config.src_lang
         tgt_lang = tgt_lang or self.config.tgt_lang
@@ -387,6 +442,7 @@ class STModel(nn.Module):
                 [src_token],
                 current_num_samples,
                 encoder_cache_state=speech_encoder_cache_state,
+                is_final=is_final,
             )
         )
         turn_embeds = self._streaming_turn_embeds(speech_embeds, src_lang, tgt_lang)
@@ -437,7 +493,12 @@ class STModel(nn.Module):
         encoder_cache_state: Any | None = None,
     ) -> Tensor:
         del encoder_cache_state
+        if _is_whisper_rt_backend(self.config.speech_encoder_backend):
+            return self._encode_speech_whisper_rt(waveforms)
 
+        return self._encode_speech_whisper(waveforms)
+
+    def _encode_speech_whisper(self, waveforms: list[Tensor]) -> Tensor:
         features, feature_lens = self.extract_features(waveforms)
 
         if self.dtype == torch.float16:
@@ -451,16 +512,56 @@ class STModel(nn.Module):
 
         return encoder_output[:, :max_len, :]
 
+    def _encode_speech_whisper_rt(self, waveforms: list[Tensor]) -> Tensor:
+        features, feature_lens = self.extract_features(waveforms)
+        features = self._cast_speech_features(features)
+        max_len = int(feature_lens.max().item())
+        max_len = max(1, min(max_len, features.size(-1) // 2))
+
+        original_stream = getattr(self.audio_encoder, "use_stream", None)
+        original_mask = getattr(self.audio_encoder, "use_mask", None)
+        if hasattr(self.audio_encoder, "_use_stream"):
+            self.audio_encoder._use_stream(False)
+        if hasattr(self.audio_encoder, "_use_mask"):
+            self.audio_encoder._use_mask(True)
+        try:
+            try:
+                encoder_output = self.audio_encoder(
+                    features,
+                    index=[0, max_len],
+                    mask=True,
+                )
+            except TypeError:
+                encoder_output = self.audio_encoder(features)
+        finally:
+            if original_stream is not None and hasattr(self.audio_encoder, "_use_stream"):
+                self.audio_encoder._use_stream(bool(original_stream))
+            if original_mask is not None and hasattr(self.audio_encoder, "_use_mask"):
+                self.audio_encoder._use_mask(bool(original_mask))
+
+        return encoder_output[:, :max_len, :]
+
     def encode_speech_context(
         self,
         waveforms: list[Tensor],
         current_num_samples: int,
         *,
         encoder_cache_state: Any | None = None,
+        is_final: bool = False,
     ) -> Tensor:
-        del encoder_cache_state
+        if _is_whisper_rt_backend(self.config.speech_encoder_backend):
+            if isinstance(encoder_cache_state, WhisperRTStreamingState):
+                return self._encode_whisper_rt_context(
+                    waveforms,
+                    current_num_samples,
+                    encoder_cache_state,
+                    is_final=is_final,
+                )
+            encoder_output = self.encode_speech(waveforms)
+        else:
+            del encoder_cache_state
+            encoder_output = self.encode_speech(waveforms)
 
-        encoder_output = self.encode_speech(waveforms)
         current_len = max(
             1, math.ceil(current_num_samples / (self.processor.hop_length * 2))
         )
@@ -468,11 +569,112 @@ class STModel(nn.Module):
 
         return encoder_output[:, -current_len:, :]
 
-    def init_speech_encoder_cache_state(self) -> None:
+    def _encode_whisper_rt_context(
+        self,
+        waveforms: list[Tensor],
+        current_num_samples: int,
+        state: WhisperRTStreamingState,
+        *,
+        is_final: bool,
+    ) -> Tensor:
+        if len(waveforms) != 1:
+            raise ValueError("WhisperRT streaming encoder cache supports batch size 1.")
+        if not isinstance(self.processor, WhisperRTFrontend):
+            raise RuntimeError("WhisperRT streaming requires a WhisperRTFrontend.")
+
+        audio = waveforms[0].detach().float()
+        if audio.ndim == 2:
+            audio = audio.mean(dim=0)
+        audio = audio.reshape(-1).to(self.device)
+
+        total_samples = int(audio.numel())
+        if total_samples <= 0:
+            raise ValueError("WhisperRT streaming received empty audio.")
+        if state.processed_samples > total_samples:
+            self.clear_speech_encoder_cache_state(state)
+
+        chunk_samples = max(
+            1,
+            int(round(self.processor.sample_rate * self.processor.chunk_size_ms / 1000.0)),
+        )
+        hidden_chunks: list[Tensor] = []
+        if state.spectrogram_stream is None:
+            state.spectrogram_stream = self.processor.spectrogram_stream_factory(
+                n_mels=self.processor.n_mels
+            )
+
+        while state.processed_samples < total_samples:
+            remaining = total_samples - state.processed_samples
+            if remaining < chunk_samples and not is_final:
+                break
+            take = remaining if remaining < chunk_samples else chunk_samples
+            start = state.processed_samples
+            end = start + take
+            frame = audio[start:end]
+            mel_frame = state.spectrogram_stream.calc_mel_with_new_frame(
+                frame,
+                is_last=is_final and end >= total_samples,
+            )
+            state.mel = mel_frame if state.mel is None else torch.cat(
+                [state.mel, mel_frame], dim=-1
+            )
+            state.processed_samples = end
+
+            if state.mel.size(-1) < self.processor.initial_gran * 2:
+                continue
+
+            features = self._cast_speech_features(state.mel)
+            cache, hooks = _install_whisper_rt_encoder_kv_cache_hooks(
+                self.audio_encoder,
+                state.enc_kv_cache,
+            )
+            state.enc_kv_cache = cache
+            original_stream = getattr(self.audio_encoder, "use_stream", None)
+            if hasattr(self.audio_encoder, "_use_stream"):
+                self.audio_encoder._use_stream(True)
+            try:
+                encoded = self.audio_encoder(
+                    features,
+                    kv_cache=state.enc_kv_cache,
+                    mask=None,
+                )
+            finally:
+                for hook in hooks:
+                    hook.remove()
+                if original_stream is not None and hasattr(self.audio_encoder, "_use_stream"):
+                    self.audio_encoder._use_stream(bool(original_stream))
+
+            if encoded.numel() > 0:
+                hidden_chunks.append(encoded)
+
+        if not hidden_chunks:
+            raise SpeechEncoderNotReadyError(
+                "WhisperRT streaming encoder produced no states yet. Accumulate at "
+                f"least {self.processor.initial_gran * 20}ms for the initial "
+                "WhisperRT window, or increase CHUNK_SIZE_SECONDS."
+            )
+
+        return torch.cat(hidden_chunks, dim=1)
+
+    def _cast_speech_features(self, features: Tensor) -> Tensor:
+        encoder_dtype = _module_parameter_dtype(self.audio_encoder, self.dtype)
+        if encoder_dtype == torch.float16:
+            return features.half()
+        if encoder_dtype == torch.bfloat16:
+            return features.bfloat16()
+        return features
+
+    def init_speech_encoder_cache_state(self) -> WhisperRTStreamingState | None:
+        if _is_whisper_rt_backend(self.config.speech_encoder_backend):
+            return WhisperRTStreamingState()
         return None
 
     def clear_speech_encoder_cache_state(self, state: Any | None) -> None:
-        del state
+        if isinstance(state, WhisperRTStreamingState):
+            state.enc_kv_cache.clear()
+            state.spectrogram_stream = None
+            state.mel = None
+            state.processed_samples = 0
 
     def extract_features(self, waveforms: list[Tensor]) -> tuple[Tensor, Tensor]:
         mels = []
@@ -761,10 +963,17 @@ class STModel(nn.Module):
 
 def create_st_model(config: STModelConfig) -> STModel:
     torch_dtype = _resolve_torch_dtype(config.torch_dtype)
-    _normalize_speech_encoder_backend(config.speech_encoder_backend)
-    processor, audio_encoder, encoder_dim = _build_openai_whisper_encoder(
-        config, torch_dtype
-    )
+    backend = _normalize_speech_encoder_backend(config.speech_encoder_backend)
+    if backend == "whisper":
+        processor, audio_encoder, encoder_dim = _build_openai_whisper_encoder(
+            config, torch_dtype
+        )
+    elif backend == "whisper_rt":
+        processor, audio_encoder, encoder_dim = _build_whisper_rt_encoder(
+            config, torch_dtype
+        )
+    else:
+        raise AssertionError(f"Unhandled speech encoder backend: {backend}")
 
     if config.freeze_encoder:
         audio_encoder.requires_grad_(False)
@@ -810,15 +1019,99 @@ def _build_openai_whisper_encoder(
     return frontend, audio_encoder, encoder_dim
 
 
+def _build_whisper_rt_encoder(
+    config: STModelConfig, torch_dtype: torch.dtype
+) -> tuple[WhisperRTFrontend, nn.Module, int]:
+    if int(config.whisper_rt_chunk_size_ms) % 20 != 0:
+        raise ValueError("`whisper_rt_chunk_size_ms` must be a multiple of 20ms.")
+
+    try:
+        import whisper_rt
+        from whisper_rt.audio import HOP_LENGTH, N_SAMPLES, SpectrogramStream
+        from whisper_rt.audio import log_mel_spectrogram, pad_or_trim
+    except ImportError as ex:
+        raise RuntimeError(
+            "WhisperRT backend requires the vendored `whisper_rt` package. "
+            "Run `uv sync` after installing the local whisper-rt-streaming source."
+        ) from ex
+
+    try:
+        model = whisper_rt.load_streaming_model(
+            name=config.whisper_rt_model,
+            gran=int(config.whisper_rt_chunk_size_ms),
+            multilingual=bool(config.whisper_rt_multilingual),
+            device="cpu",
+        )
+    except Exception as ex:
+        message = str(ex)
+        if "token" in message.lower() or "huggingface" in message.lower() or "401" in message:
+            raise RuntimeError(
+                "Could not load WhisperRT from Hugging Face. The upstream "
+                "WhisperRT checkpoint requires read access; run "
+                "`huggingface-cli login` or set `HF_TOKEN`, then retry."
+            ) from ex
+        raise
+
+    audio_encoder = model.encoder
+    audio_encoder.to(dtype=torch_dtype)
+    _keep_whisper_layer_norms_fp32(audio_encoder)
+    encoder_dim = int(model.dims.n_audio_state)
+    gran = int(getattr(audio_encoder, "gran", int(config.whisper_rt_chunk_size_ms) // 20))
+    extra_gran_blocks = int(getattr(audio_encoder, "extra_gran_blocks", 1))
+    frontend = WhisperRTFrontend(
+        log_mel_spectrogram=log_mel_spectrogram,
+        pad_or_trim=pad_or_trim,
+        spectrogram_stream_factory=SpectrogramStream,
+        n_samples=int(N_SAMPLES),
+        hop_length=int(HOP_LENGTH),
+        n_mels=int(model.dims.n_mels),
+        sample_rate=int(config.sample_rate),
+        chunk_size_ms=int(config.whisper_rt_chunk_size_ms),
+        gran=gran,
+        initial_gran=gran * (1 + extra_gran_blocks),
+    )
+
+    return frontend, audio_encoder, encoder_dim
+
+
 def _normalize_speech_encoder_backend(backend: str) -> str:
     normalized = backend.lower().replace("-", "_")
     if normalized in {"whisper", "openai_whisper", "openaiwhisper"}:
         return "whisper"
+    if normalized in {"whisper_rt", "whisperrt"}:
+        return "whisper_rt"
 
     raise ValueError(
         "Unsupported speech_encoder_backend "
-        f"{backend!r}. Expected 'whisper'."
+        f"{backend!r}. Expected 'whisper' or 'whisper_rt'."
     )
+
+
+def _is_whisper_rt_backend(backend: str) -> bool:
+    return _normalize_speech_encoder_backend(backend) == "whisper_rt"
+
+
+def _install_whisper_rt_encoder_kv_cache_hooks(
+    encoder: nn.Module,
+    cache: dict[Any, Tensor] | None = None,
+) -> tuple[dict[Any, Tensor], list[Any]]:
+    cache = {} if cache is None else cache
+    hooks = []
+
+    def save_to_cache(module: nn.Module, _: tuple[Any, ...], output: Tensor) -> Tensor:
+        if module not in cache:
+            cache[module] = output.detach()
+        else:
+            cache[module] = torch.cat([cache[module], output], dim=1).detach()
+        return cache[module]
+
+    def install_hooks(layer: nn.Module) -> None:
+        if layer.__class__.__name__ == "LoRAMultiHeadAttention":
+            hooks.append(layer.key.register_forward_hook(save_to_cache))
+            hooks.append(layer.value.register_forward_hook(save_to_cache))
+
+    encoder.apply(install_hooks)
+    return cache, hooks
 
 
 def _keep_whisper_layer_norms_fp32(module: nn.Module) -> None:
@@ -918,6 +1211,15 @@ def _past_key_values_len(past_key_values: Any | None) -> int:
             return int(first_layer[0].shape[-2])
 
     return 0
+
+
+
+def register_st_model_configs(container: DependencyContainer) -> None:
+    registrar = ConfigRegistrar(container, STModelConfig)
+
+    @registrar("speech_to_text_base")
+    def speech_to_text_base() -> STModelConfig:
+        return STModelConfig()
 
 
 def _build_llm(

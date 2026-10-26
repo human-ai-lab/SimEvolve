@@ -528,19 +528,24 @@
 
     function applyLanguagePairRules() {
       const sourceLanguage = srcLanguageSelect.value;
+      const restrictToEnglishTarget = sourceLanguage === "ja";
       const disallowEnglishTarget = sourceLanguage === "en";
 
       Array.from(tgtLanguageSelect.options).forEach((option) => {
-        if (option.value === "en") {
-          option.disabled = disallowEnglishTarget;
-          option.hidden = disallowEnglishTarget;
-        }
+        const disabled = restrictToEnglishTarget
+          ? option.value !== "en" && option.value !== ""
+          : option.value === "en" && disallowEnglishTarget;
+        option.disabled = disabled;
+        option.hidden = disabled;
       });
 
-      if (disallowEnglishTarget && tgtLanguageSelect.value === "en") {
+      if (restrictToEnglishTarget) {
+        tgtLanguageSelect.value = "en";
+      } else if (disallowEnglishTarget && tgtLanguageSelect.value === "en") {
         tgtLanguageSelect.value = "";
       }
 
+      updateVoiceOptions();
       updateStartAvailability();
     }
 

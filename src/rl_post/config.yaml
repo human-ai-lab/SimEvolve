@@ -1,4 +1,4 @@
-# GRPO post-training for the SFT SwiftST backbone on CoVoST-style manifests.
+# GRPO post-training for the SFT SimPOTrans backbone on CoVoST-style manifests.
 # Copy this file and override paths/checkpoints for an actual run.
 
 model:
@@ -32,7 +32,7 @@ rollout:
   max_source_frames_per_batch: 200000
   # Total optimizer update steps. Each rollout can consume up to grpo.update_epochs of these.
   max_steps: 4000
-  max_new_tokens: 64
+  max_new_tokens: 24
   temperature: 0.7
   top_p: 0.95
   top_k: null
@@ -88,12 +88,12 @@ validation:
   max_sentences_per_lang_pair: null
   do_sample: false
   beam_num: 1
-  max_new_tokens: 64
+  max_new_tokens: 24
 
 wandb:
   enabled: false
   entity: null
-  project: SwiftST
+  project: SimPOTrans
   run_id: null
   run_name: null
   group: null
