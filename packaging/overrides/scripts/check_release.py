@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 FORBIDDEN_PARTS = {'.git', '.env', '.aws', '.codex', '.agents', '__pycache__',
@@ -61,7 +62,16 @@ def main():
                 failures.append(f'Excluded dependency: {name}')
         if path.suffix == '.py':
             try:
-                ast.parse(text, filename=name)
+                tree = ast.parse(text, filename=name)
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Import):
+                        modules = [alias.name for alias in node.names]
+                    elif isinstance(node, ast.ImportFrom):
+                        modules = [node.module or '']
+                    else:
+                        continue
+                    if any(module.split('.')[0] == 'analysis' for module in modules):
+                        failures.append(f'Excluded Python dependency: {name}:{node.lineno}')
                 counts['python'] += 1
             except SyntaxError as error:
                 failures.append(f'Python syntax: {name}: {error}')
@@ -75,6 +85,7 @@ def main():
             json.loads(text)
     if failures:
         raise SystemExit('\n'.join(failures))
+    subprocess.run([sys.executable, '-B', str(ROOT / 'scripts/check_monotonicity_reward.py')], check=True)
     print(f"Release checks passed: {len(files)} files, {counts['python']} Python, {counts['shell']} shell.")
 
 
