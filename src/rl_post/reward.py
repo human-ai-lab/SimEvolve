@@ -236,7 +236,7 @@ class MonotonicityRewardScorer:
     name = "monotonicity"
 
     def __init__(self, cfg: dict[str, Any]) -> None:
-        from analysis.score_monotonicity import (
+        from rl_post.monotonicity import (
             DEFAULT_AWESOME_ALIGN_COMMAND,
             _load_spacy_tokenizer,
             _run_awesome_align,
