@@ -1,13 +1,20 @@
-# SimEvolve: Self-Evolving Simultaneous Speech Translation Capabilities from Offline Data Without Explicit Latency Optimization
-
 <div align="center">
 
-[![Models](https://img.shields.io/badge/Models-Hugging%20Face-blue?logo=huggingface)](https://huggingface.co/tan-ht/SimEvolve)
+# SimEvolve: Self-Evolving Simultaneous Speech Translation Capabilities from Offline Data Without Explicit Latency Optimization
+
+[![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20Model-SimEvolve-yellow)](https://huggingface.co/tan-ht/SimEvolve)
 [![Demo](https://img.shields.io/badge/Demo-Website-green)](https://tan-ht.github.io/naist-simulst-demo/)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 </div>
 
-SimEvolve is a research project for streaming speech translation. It includes multilingual SFT, XCOMET-based RL post-training, streaming evaluation, analysis tools, and a local browser demo.
+---
+
+## 🔥 Overview
+
+**SimEvolve** is a two-stage reinforcement learning (RL) framework based on Group Relative Policy Optimization (GRPO) that enables an offline LLM-based speech translation (ST) model to **self-evolve dialogue-style simultaneous speech translation (SimulST)** capabilities using **only standard offline ST data**.
+
+Unlike existing LLM-based SimulST approaches that depend on synthesized read/write trajectories, temporal supervision, or explicit joint optimization of quality and latency, SimEvolve allows the model to freely explore simultaneous translation behaviors from self-generated multi-turn trajectories.
 
 ## Quick Start
 
@@ -16,7 +23,7 @@ SimEvolve is a research project for streaming speech translation. It includes mu
 - Clone with submodules:
 
   ```bash
-  git clone --recurse-submodules <simevolve-repo-url>
+  git clone --recurse-submodules https://github.com/human-ai-lab/SimPOTrans.git SimEvolve
   cd SimEvolve
   ```
 

@@ -1,18 +1,20 @@
-# SimEvolve: Self-Evolving Simultaneous Speech Translation Capabilities from Offline Data Without Explicit Latency Optimization
-
 <div align="center">
 
-[![Models](https://img.shields.io/badge/Models-Hugging%20Face-blue?logo=huggingface)](https://huggingface.co/tan-ht/SimEvolve)
-[![Demo](https://img.shields.io/badge/Demo-Website-green)](https://tan-ht.github.io/naist-simulst-demo/)
+# SimEvolve: Self-Evolving Simultaneous Speech Translation Capabilities from Offline Data Without Explicit Latency Optimization
 
-**Multilingual speech translation · Supervised fine-tuning · RL post-training · Streaming inference**
+[![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20Model-SimEvolve-yellow)](https://huggingface.co/tan-ht/SimEvolve)
+[![Demo](https://img.shields.io/badge/Demo-Website-green)](https://tan-ht.github.io/naist-simulst-demo/)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 </div>
 
-SimEvolve is a research system for simultaneous speech translation. This
-repository provides multilingual supervised training, offline and streaming
-GRPO post-training, simultaneous and longform evaluation, and a browser demo
-with optional speech synthesis.
+---
+
+## 🔥 Overview
+
+**SimEvolve** is a two-stage reinforcement learning (RL) framework based on Group Relative Policy Optimization (GRPO) that enables an offline LLM-based speech translation (ST) model to **self-evolve dialogue-style simultaneous speech translation (SimulST)** capabilities using **only standard offline ST data**.
+
+Unlike existing LLM-based SimulST approaches that depend on synthesized read/write trajectories, temporal supervision, or explicit joint optimization of quality and latency, SimEvolve allows the model to freely explore simultaneous translation behaviors from self-generated multi-turn trajectories.
 
 **[Quick Start](#-quick-start)** · **[Models](#models)** ·
 **[Data](#data-layout)** · **[Inference](#inference)** ·
@@ -29,17 +31,18 @@ directory. Install `uv`, Git, Bash, Zsh, and Python 3.10 on Linux. GPU workflows
 need an NVIDIA driver compatible with the PyTorch environment in `uv.lock`.
 
 ```bash
-git clone https://github.com/Tan-ht/SimPOTrans.git SimEvolve
+git clone --recurse-submodules https://github.com/human-ai-lab/SimPOTrans.git SimEvolve
 cd SimEvolve
-bash scripts/fetch_third_party.sh
 uv sync --frozen
 source .venv/bin/activate
 ```
 
-The fetch script downloads MAGIC-TTS, Awesome Align, and CosyVoice at the
-revisions recorded in `third_party/sources.json`, including their nested
-submodules. WhisperRT's runtime is bundled separately. No model weights or
-datasets are included in this source release.
+Git clones include MAGIC-TTS, Awesome Align, and CosyVoice as pinned submodules,
+including their nested dependencies. When using the source archive instead,
+run `bash scripts/fetch_third_party.sh` in the extracted directory before
+`uv sync --frozen`; the archive records the dependency revisions in
+`third_party/sources.json`. WhisperRT's runtime is bundled separately. No model
+weights or datasets are included in this source release.
 
 For COMET rewards and longform evaluation, prepare the isolated environments:
 
