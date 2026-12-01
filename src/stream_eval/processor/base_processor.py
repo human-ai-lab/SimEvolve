@@ -262,3 +262,5 @@ def _make_decode_config(raw: object, fallback: DecodeConfig) -> DecodeConfig:
 # Compatibility with previously generated processor configurations.
 BaseSimPOTransChunkProcessor = BaseSimEvolveChunkProcessor
 SimPOTransBaseProcessor = SimEvolveBaseProcessor
+BaseSwiftSTChunkProcessor = BaseSimEvolveChunkProcessor
+SwiftSTBaseProcessor = SimEvolveBaseProcessor

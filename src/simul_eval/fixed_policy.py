@@ -175,3 +175,4 @@ class SimEvolveFixedPolicy(SpeechToTextAgent):
 
 # Compatibility with previously generated processor configurations.
 SimPOTransFixedPolicy = SimEvolveFixedPolicy
+SwiftSTFixedPolicy = SimEvolveFixedPolicy

@@ -165,3 +165,4 @@ class SimEvolveChunkProcessor(BaseSimEvolveChunkProcessor):
 
 # Compatibility with previously generated processor configurations.
 SimPOTransChunkProcessor = SimEvolveChunkProcessor
+SwiftSTChunkProcessor = SimEvolveChunkProcessor

@@ -549,3 +549,4 @@ def _ranges_total_len(ranges: list[tuple[int, int]]) -> int:
 
 # Compatibility with previously generated processor configurations.
 SimPOTransChunkProcessor = SimEvolveChunkProcessor
+SwiftSTChunkProcessor = SimEvolveChunkProcessor

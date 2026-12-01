@@ -542,3 +542,4 @@ __all__ = [
 
 # Compatibility with previously generated processor configurations.
 SimPOTransChunkProcessor = SimEvolveChunkProcessor
+SwiftSTChunkProcessor = SimEvolveChunkProcessor
