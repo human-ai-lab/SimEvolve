@@ -273,7 +273,7 @@ echo "Done. OmniSTEval outputs were written under each experiment point's omnist
 
 if [[ "${run_metricx}" == "1" ]]; then
     METRICX_SOURCE_SENTENCES_FILE="${source_sentences_file}" \
-        zsh "${ROOT_PATH}/src/analysis/run_metricx_eval.sh" \
+        bash "${ROOT_PATH}/scripts/evaluate_metricx.sh" \
             "${result_dir}" "${device}"
 else
     echo "MetricX-24 skipped (RUN_METRICX=${run_metricx})."

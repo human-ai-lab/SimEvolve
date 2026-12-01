@@ -1,5 +1,0 @@
-audio/sent_1.wav
-audio/sent_2.wav
-audio/sent_3.wav
-audio/sent_4.wav
-audio/sent_5.wav

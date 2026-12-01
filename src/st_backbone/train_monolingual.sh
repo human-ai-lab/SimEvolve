@@ -42,7 +42,7 @@ DATA_ROOT="${DATA_ROOT:-${ROOT_PATH}/data/${dataset}/${src_lang}-${tgt_lang}}"
 OUTPUT_DIR="${OUTPUT_DIR:-${ROOT_PATH}/checkpoints/${dataset}/${wandb_name}}"
 
 export TF_ENABLE_ONEDNN_OPTS="${TF_ENABLE_ONEDNN_OPTS:-0}"
-export WANDB_MODE="${WANDB_MODE:-online}"
+export WANDB_MODE="${WANDB_MODE:-offline}"
 
 common_args=(
   --config-file "${CONFIG_FILE}"

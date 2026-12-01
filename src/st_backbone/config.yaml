@@ -135,7 +135,7 @@ common:
     tensorboard:
       enabled: false
     wandb:
-      enabled: true
+      enabled: false
       entity: null
       project: SimEvolve
       run_id: persistent

@@ -22,7 +22,7 @@ If no device is provided, the speech processor config is used as-is.
 If no TTS flag is provided, demo/config/server.yaml is used as-is.
 If no decode mode is provided, the speech processor config is used as-is.
 TTS follows the main GPU unless TTS_VISIBLE_DEVICES is set.
-Cloudflare quick tunnel is enabled by default and exposes one public link for UI, ST websocket, and TTS audio websocket. Set CLOUDFLARE_TUNNEL=false for local-only mode.
+The demo is local-only by default. Set CLOUDFLARE_TUNNEL=true to create a public link.
 Accepted TTS values: true/false, 1/0, yes/no, on/off.
 Accepted decode modes: current/default/config, sample, beam/beam_search.
 BEAM_SIZE can override the beam mode size; default: 2.
@@ -85,7 +85,7 @@ mkdir -p "${MPLCONFIGDIR}"
 
 cd "${ROOT_DIR}"
 
-cloudflare_tunnel=${CLOUDFLARE_TUNNEL:-true}
+cloudflare_tunnel=${CLOUDFLARE_TUNNEL:-false}
 case "${cloudflare_tunnel:l}" in
     true|1|yes|on)
         if ! command -v cloudflared >/dev/null 2>&1; then

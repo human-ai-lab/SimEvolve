@@ -15,8 +15,7 @@ model_config: src/st_backbone/config.yaml
 model_config_overrides:
   prompt_path: src/st_backbone/st_prompt.json
   application_background: ""
-checkpoint: checkpoints/multilingual/rl_stream_comet_mono_ngram/best
-# checkpoint: checkpoints/multilingual/ja_en/best
+checkpoint: checkpoints/multilingual/rl_stream/best
 vad_threshold: 0.55
 vad_speech_pad_ms: 30
 vad_window_size_samples: 512
@@ -39,66 +38,6 @@ tts:
         label: Default
         prompt_wav: ""
         prompt_text: ""
-      - id: Frieda
-        label: Frieda
-        prompts:
-          de:
-              prompt_wav: "src/tts/prompt/de/Frieda.wav"
-              prompt_text: "src/tts/prompt/de/Frieda.txt"
-      - id: lucy
-        label: Lucy
-        prompts:
-          en:
-            prompt_wav: "src/tts/prompt/en/Lucy.wav"
-            prompt_text: "src/tts/prompt/en/Lucy.txt"
-      - id: akari
-        label: Akari
-        prompts:
-          ja:
-            prompt_wav: "src/tts/prompt/ja/Akari.wav"
-            prompt_text: "src/tts/prompt/ja/Akari.txt"
-      - id: hana
-        label: Hana
-        prompts:
-          ja:
-            prompt_wav: "src/tts/prompt/ja/Hana.wav"
-            prompt_text: "src/tts/prompt/ja/Hana.txt"
-      - id: haruka
-        label: Haruka
-        prompts:
-          ja:
-            prompt_wav: "src/tts/prompt/ja/Haruka.wav"
-            prompt_text: "src/tts/prompt/ja/Haruka.txt"
-      - id: kyosuke
-        label: Kyosuke
-        prompts:
-          ja:
-            prompt_wav: "src/tts/prompt/ja/Kyosuke.wav"
-            prompt_text: "src/tts/prompt/ja/Kyosuke.txt"
-      - id: aemeath
-        label: Aemeath
-        prompts:
-          zh:
-            prompt_wav: "src/tts/prompt/zh/Aemeath.wav"
-            prompt_text: "src/tts/prompt/zh/Aemeath.txt"
-      - id: sam
-        label: Sam
-        prompts:
-          zh:
-            prompt_wav: "src/tts/prompt/zh/Sam.wav"
-            prompt_text: "src/tts/prompt/zh/Sam.txt"
-      - id: taffy
-        label: Taffy
-        prompts:
-          zh:
-            prompt_wav: "src/tts/prompt/zh/Taffy.wav"
-            prompt_text: "src/tts/prompt/zh/Taffy.txt"
-      - id: vivian
-        label: Vivian
-        prompts:
-          zh:
-            prompt_wav: "src/tts/prompt/zh/Vivian.wav"
-            prompt_text: "src/tts/prompt/zh/Vivian.txt"
   cosyvoice3:
     prompt_duration_seconds: 3.0
     runtime: subprocess

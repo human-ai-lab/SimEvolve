@@ -121,7 +121,7 @@ mkdir -p "${OUTPUT_DIR}"
 } > "${MANIFEST_LIST}"
 
 export TF_ENABLE_ONEDNN_OPTS="${TF_ENABLE_ONEDNN_OPTS:-0}"
-export WANDB_MODE="${WANDB_MODE:-online}"
+export WANDB_MODE="${WANDB_MODE:-offline}"
 
 encoder_args=()
 if [[ -n "${SPEECH_ENCODER_BACKEND:-}" ]]; then

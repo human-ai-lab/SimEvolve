@@ -1,5 +1,0 @@
-Hi, this is Elena and I'm going to be presenting our work, Detecting Unassimilated Borrowings in Spanish: An Annotated Corpus and Approaches to Modeling.
-So we're going to be covering what lexical borrowing is, the task that we proposed, the dataset that we have released and some models that we explored.
-But to begin with, what is lexical borrowing and why it matters as an NLP task?
-Well, lexical borrowing is basically the incorporation of words from one language into another language.
-For instance, in Spanish we use words that come from English.

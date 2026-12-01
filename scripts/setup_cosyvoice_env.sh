@@ -7,7 +7,7 @@ PYTHON_VERSION="${PYTHON_VERSION:-3.10}"
 
 if [[ ! -f "${ROOT_PATH}/third_party/CosyVoice/requirements.txt" ]]; then
   echo "CosyVoice requirements not found: ${ROOT_PATH}/third_party/CosyVoice/requirements.txt" >&2
-  echo "Run git submodule update --init --recursive third_party/CosyVoice first." >&2
+  echo "Run bash scripts/fetch_third_party.sh first." >&2
   exit 1
 fi
 
@@ -78,5 +78,3 @@ print(f"CosyVoice AutoModel import OK: {AutoModel}")
 PY
 
 echo "CosyVoice environment is ready: ${COSYVOICE_VENV}"
-echo "Generate the official sample with:"
-echo "  ${COSYVOICE_VENV}/bin/python tests/generate_cosyvoice3_samples.py"

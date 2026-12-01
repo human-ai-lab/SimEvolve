@@ -67,3 +67,13 @@ pretrained/
 MetricX/
 third_party/MAGIC-TTS/*.egg-info/
 third_party/MAGIC-TTS/magictts.egg-info/
+
+# Fetched upstream repositories and private runtime inputs
+third_party/MAGIC-TTS/
+third_party/awesome-align/
+third_party/CosyVoice/
+OmniSTEval/
+src/tts/prompt/
+*.wav
+*.mp3
+*.flac

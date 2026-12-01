@@ -11,7 +11,7 @@ acquire_timeout: 30
 web_directory: demo/web
 
 metrics:
-  enabled: true
+  enabled: false
   filename: demo/demo_metrics.jsonl
 
 webui:

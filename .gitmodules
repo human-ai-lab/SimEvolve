@@ -1,9 +1,0 @@
-[submodule "MAGIC-TTS"]
-	path = third_party/MAGIC-TTS
-	url = https://github.com/yongaifadian1/MAGIC-TTS.git
-[submodule "awesome-align"]
-	path = third_party/awesome-align
-	url = https://github.com/neulab/awesome-align.git
-[submodule "CosyVoice"]
-	path = third_party/CosyVoice
-	url = https://github.com/FunAudioLLM/CosyVoice.git

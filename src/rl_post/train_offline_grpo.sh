@@ -46,7 +46,7 @@ Optional environment variables:
   WHISPER_RT_MULTILINGUAL             Optional WhisperRT multilingual flag. Default: true
   FREEZE_ENCODER                      Ignored in RL; speech encoder is always frozen
   WANDB_PROJECT                       Default: SimEvolve
-  WANDB_MODE                          Default: online
+  WANDB_MODE                          Default: offline
 USAGE
 }
 
@@ -99,7 +99,7 @@ MANIFEST_LIST="${MANIFEST_LIST:-${OUTPUT_DIR}/multilingual_sources.tsv}"
 COMET_PYTHON="${COMET_PYTHON:-${ROOT_PATH}/.comet-venv/bin/python}"
 COMET_REQUEST_SIZE="${COMET_REQUEST_SIZE:-128}"
 WANDB_ENABLED="${WANDB_ENABLED:-true}"
-export WANDB_MODE="${WANDB_MODE:-online}"
+export WANDB_MODE="${WANDB_MODE:-offline}"
 
 mkdir -p "${OUTPUT_DIR}"
 {

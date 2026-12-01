@@ -11,7 +11,7 @@ SKIP_OMNISTEVAL="${SKIP_OMNISTEVAL:-0}"
 SKIP_METRICX="${SKIP_METRICX:-0}"
 SKIP_COSYVOICE="${SKIP_COSYVOICE:-0}"
 SKIP_COSYVOICE_MODEL="${SKIP_COSYVOICE_MODEL:-0}"
-SKIP_CLOUDFLARED="${SKIP_CLOUDFLARED:-0}"
+SKIP_CLOUDFLARED="${SKIP_CLOUDFLARED:-1}"
 CLOUDFLARED_VERSION="${CLOUDFLARED_VERSION:-latest}"
 CLOUDFLARED_INSTALL_DIR="${CLOUDFLARED_INSTALL_DIR:-${HOME}/.local/bin}"
 
@@ -118,13 +118,13 @@ echo "Root: ${ROOT_PATH}"
 echo "Python: ${PYTHON_VERSION}"
 
 if ! is_enabled_skip "${SKIP_SUBMODULES}"; then
-  run_step "Initialize git submodules" git submodule update --init --recursive
+  run_step "Fetch pinned third-party sources" bash scripts/fetch_third_party.sh
 else
   echo "Skipping submodule initialization."
 fi
 
 if ! is_enabled_skip "${SKIP_MAIN_SYNC}"; then
-  run_step "Sync main uv environment" uv sync
+  run_step "Sync main uv environment" uv sync --frozen
 else
   echo "Skipping main uv environment sync."
 fi

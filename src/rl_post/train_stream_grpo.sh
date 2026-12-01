@@ -54,7 +54,7 @@ Optional environment variables:
   WHISPER_RT_MULTILINGUAL             Optional WhisperRT multilingual flag. Default: true
   FREEZE_ENCODER                      Ignored in RL; speech encoder is always frozen
   WANDB_PROJECT                       Default: SimEvolve
-  WANDB_MODE                          Default: online
+  WANDB_MODE                          Default: offline
 USAGE
 }
 
@@ -119,7 +119,7 @@ AWESOME_ALIGN_COMMAND="${AWESOME_ALIGN_COMMAND:-}"
 REPETITION_COEF="${REPETITION_COEF:-0.05}"
 EOS_BONUS_COEF="${EOS_BONUS_COEF:-0.01}"
 WANDB_ENABLED="${WANDB_ENABLED:-true}"
-export WANDB_MODE="${WANDB_MODE:-online}"
+export WANDB_MODE="${WANDB_MODE:-offline}"
 
 default_manifest_root() {
   local dataset="$1"
