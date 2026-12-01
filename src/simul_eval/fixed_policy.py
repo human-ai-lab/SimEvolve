@@ -33,8 +33,8 @@ logger = logging.getLogger(__name__)
 
 
 @entrypoint
-class SwiftSTFixedPolicy(SpeechToTextAgent):
-    """SimulEval speech-to-text policy using SwiftST prefix continuation."""
+class SimEvolveFixedPolicy(SpeechToTextAgent):
+    """SimulEval speech-to-text policy using SimEvolve prefix continuation."""
 
     _model: ClassVar[torch.nn.Module | None] = None
     _model_device: ClassVar[torch.device | None] = None
@@ -91,14 +91,14 @@ class SwiftSTFixedPolicy(SpeechToTextAgent):
         )
 
         device = torch.device(args.device)
-        logger.info("Loading SwiftST model on %s.", device)
+        logger.info("Loading SimEvolve model on %s.", device)
         model = create_st_model(model_config)
 
         if args.checkpoint:
             checkpoint_path = _resolve_checkpoint_path(Path(args.checkpoint))
             state = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
             model.load_state_dict(state, strict=True)
-            logger.info("Loaded SwiftST checkpoint: %s", checkpoint_path)
+            logger.info("Loaded SimEvolve checkpoint: %s", checkpoint_path)
 
         model.to(device)
         model.eval()
@@ -148,7 +148,7 @@ class SwiftSTFixedPolicy(SpeechToTextAgent):
             return ReadAction()
 
         if self._model is None:
-            raise RuntimeError("SwiftST model is not loaded.")
+            raise RuntimeError("SimEvolve model is not loaded.")
 
         tokens = self._generate_continuation(self._speech_context_audio)
         text = _normalize_incremental_text(
@@ -170,7 +170,7 @@ class SwiftSTFixedPolicy(SpeechToTextAgent):
 
     def _append_chunk(self, chunk: list[float], sample_rate: int) -> None:
         if self._model_device is None:
-            raise RuntimeError("SwiftST model is not loaded.")
+            raise RuntimeError("SimEvolve model is not loaded.")
 
         audio = torch.from_numpy(np.asarray(chunk, dtype=np.float32))
         if audio.ndim > 1:
@@ -188,7 +188,7 @@ class SwiftSTFixedPolicy(SpeechToTextAgent):
     @torch.no_grad()
     def _generate_continuation(self, speech_audio: torch.Tensor) -> torch.Tensor:
         if self._model is None:
-            raise RuntimeError("SwiftST model is not loaded.")
+            raise RuntimeError("SimEvolve model is not loaded.")
 
         speech_embeds = self._model.forward_adaptor(
             self._model.encode_speech(
@@ -240,3 +240,6 @@ class SwiftSTFixedPolicy(SpeechToTextAgent):
 
         return " ".join(token for token in self._history_text if token) + " "
 
+# Compatibility with previously generated processor configurations.
+SimPOTransFixedPolicy = SimEvolveFixedPolicy
+SwiftSTFixedPolicy = SimEvolveFixedPolicy

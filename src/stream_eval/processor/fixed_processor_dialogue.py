@@ -15,7 +15,7 @@ from simulstream.server.speech_processors.incremental_output import (
 )
 
 from stream_eval.processor.base_processor import (
-    BaseSwiftSTChunkProcessor,
+    BaseSimEvolveChunkProcessor,
     _empty_output,
     _load_model_config,
     _make_decode_config,
@@ -26,7 +26,7 @@ from stream_eval.processor.base_processor import (
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    "SwiftSTChunkProcessor",
+    "SimEvolveChunkProcessor",
     "_empty_output",
     "_load_model_config",
     "_make_decode_config",
@@ -40,8 +40,8 @@ def _ends_with_terminal_punctuation(text: str) -> bool:
     return stripped.endswith((".", "!", "?", "。", "！", "？"))
 
 
-class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
-    """Chunk-by-chunk SwiftST decoding with dialogue-style KV cache."""
+class SimEvolveChunkProcessor(BaseSimEvolveChunkProcessor):
+    """Chunk-by-chunk SimEvolve decoding with dialogue-style KV cache."""
 
     def __init__(self, config: SimpleNamespace) -> None:
         super().__init__(config)
@@ -57,7 +57,7 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
     @torch.no_grad()
     def process_chunk(self, waveform: np.float32) -> IncrementalOutput:
         if self._model is None or self._device is None:
-            raise RuntimeError("SwiftST model is not loaded.")
+            raise RuntimeError("SimEvolve model is not loaded.")
 
         if waveform.size == 0:
             return _empty_output()
@@ -72,7 +72,7 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
             > self.max_speech_context_seconds
         ):
             logger.debug(
-                "Resetting SwiftST dialogue context: "
+                "Resetting SimEvolve dialogue context: "
                 "speech_context_seconds=%.3f, next_chunk_seconds=%.3f, "
                 "max_speech_context_seconds=%.3f, kv_cache_len=%d, "
                 "history_turns=%d, uncommitted_samples=%d.",
@@ -156,3 +156,6 @@ class SwiftSTChunkProcessor(BaseSwiftSTChunkProcessor):
         payload.update(extra)
         METRICS_LOGGER.info(json.dumps({"st": payload}, ensure_ascii=False))
 
+# Compatibility with previously generated processor configurations.
+SimPOTransChunkProcessor = SimEvolveChunkProcessor
+SwiftSTChunkProcessor = SimEvolveChunkProcessor

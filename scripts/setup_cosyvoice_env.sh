@@ -13,7 +13,7 @@ fi
 
 uv venv "${COSYVOICE_VENV}" --python "${PYTHON_VERSION}"
 
-NORMALIZED_REQUIREMENTS="$(mktemp /tmp/swiftst-cosyvoice-requirements.XXXXXX.txt)"
+NORMALIZED_REQUIREMENTS="$(mktemp /tmp/simevolve-cosyvoice-requirements.XXXXXX.txt)"
 trap 'rm -f "${NORMALIZED_REQUIREMENTS}"' EXIT
 sed 's/^protobuf==4\.25$/protobuf==4.25.3/' \
   "${ROOT_PATH}/third_party/CosyVoice/requirements.txt" > "${NORMALIZED_REQUIREMENTS}"
@@ -60,7 +60,7 @@ print(site.getsitepackages()[0])
 PY
 )"
 
-cat > "${COSYVOICE_SITE_PACKAGES}/swiftst-cosyvoice-paths.pth" <<EOF
+cat > "${COSYVOICE_SITE_PACKAGES}/simevolve-cosyvoice-paths.pth" <<EOF
 ${ROOT_PATH}/src
 ${ROOT_PATH}
 ${ROOT_PATH}/third_party/CosyVoice

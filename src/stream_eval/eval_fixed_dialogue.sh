@@ -18,7 +18,7 @@ Environment overrides:
   INFERENCE_PROMPT=src/st_backbone/st_prompt.json
   BASE_CONFIG=src/stream_eval/config/fixed_processor.yaml
   EXP_ROOT=exp_results/stream_results
-  PROCESSOR_NAME=SwiftST-fixed-dialogue
+  PROCESSOR_NAME=SimEvolve-fixed-dialogue
 EOF
 }
 
@@ -51,7 +51,7 @@ model_config=${MODEL_CONFIG:-${ROOT_PATH}/src/st_backbone/config.yaml}
 inference_prompt=${INFERENCE_PROMPT:-${ROOT_PATH}/src/st_backbone/st_prompt.json}
 base_config=${BASE_CONFIG:-${SCRIPT_DIR}/config/fixed_processor.yaml}
 exp_root=${EXP_ROOT:-${ROOT_PATH}/exp_results/stream_results}
-processor_name=${PROCESSOR_NAME:-SwiftST-fixed-dialogue}
+processor_name=${PROCESSOR_NAME:-SimEvolve-fixed-dialogue}
 
 case "${device_arg}" in
     cpu|cuda|cuda:*)
@@ -98,7 +98,7 @@ fi
 
 export PYTHONPATH=${ROOT_PATH}/src:${PYTHONPATH:-}
 export UV_CACHE_DIR=${ROOT_PATH}/.uv-cache
-export MPLCONFIGDIR=${MPLCONFIGDIR:-/tmp/swiftst-matplotlib}
+export MPLCONFIGDIR=${MPLCONFIGDIR:-/tmp/simevolve-matplotlib}
 mkdir -p "${MPLCONFIGDIR}"
 export SRC_LANG=${src_lang}
 export TGT_LANG=${tgt_lang}
@@ -187,7 +187,7 @@ with open(dst_path, "w", encoding="utf-8") as f:
 PY
 
 echo "------------------------------------------------"
-echo "SimulStream SwiftST ${processor_name} evaluation"
+echo "SimulStream SimEvolve ${processor_name} evaluation"
 echo "src=${src_lang}, tgt=${tgt_lang}, device=${runtime_device}, chunk=${chunk_size}s"
 echo "max_speech_context=${max_speech_context_seconds}s"
 echo "data=${eval_data_path}"

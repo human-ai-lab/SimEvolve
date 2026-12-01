@@ -98,7 +98,7 @@ def _resolve_awesome_align_args(args: list[str]) -> tuple[list[str], dict[str, s
         return args, None
 
     candidates = []
-    env_source_dir = os.environ.get("SIMPOTRANS_AWESOME_ALIGN_DIR")
+    env_source_dir = os.environ.get("SIMEVOLVE_AWESOME_ALIGN_DIR") or os.environ.get("SIMPOTRANS_AWESOME_ALIGN_DIR")
     if env_source_dir:
         candidates.append(Path(env_source_dir))
     candidates.extend([
@@ -116,15 +116,15 @@ def _resolve_awesome_align_args(args: list[str]) -> tuple[list[str], dict[str, s
 
     searched = ", ".join(str(path) for path in candidates)
     raise RuntimeError(
-        "Awesome Align executable was not found on PATH, and the SimPOTrans "
+        "Awesome Align executable was not found on PATH, and the SimEvolve "
         f"submodule fallback was not available. Searched: {searched}. "
         "Fetch the third-party sources, install awesome-align, "
-        "or set SIMPOTRANS_AWESOME_ALIGN_DIR/--awesome-align-command."
+        "or set SIMEVOLVE_AWESOME_ALIGN_DIR/--awesome-align-command."
     )
 
 
 def _run_awesome_align(command_template: str, pairs: list[tuple[list[str], list[str]]]) -> list[list[tuple[int, int]]]:
-    with tempfile.TemporaryDirectory(prefix="simpotrans-align-") as tmp_dir:
+    with tempfile.TemporaryDirectory(prefix="simevolve-align-") as tmp_dir:
         tmp_path = Path(tmp_dir)
         input_path = tmp_path / "align_input.txt"
         output_path = tmp_path / "align_output.txt"

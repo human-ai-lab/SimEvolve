@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 COSYVOICE_PYTHON = ROOT_DIR / ".cosyvoice-venv" / "bin" / "python"
-REEXEC_ENV = "SWIFTST_COSYVOICE_SAMPLE_REEXEC"
+REEXEC_ENV = "SIMEVOLVE_COSYVOICE_SAMPLE_REEXEC"
 
 
 def ensure_cosyvoice_python() -> None:

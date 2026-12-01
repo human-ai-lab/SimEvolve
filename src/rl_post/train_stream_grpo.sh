@@ -53,7 +53,7 @@ Optional environment variables:
   AWESOME_ALIGN_COMMAND                Optional Awesome Align command template. Default: auto/submodule fallback
   REPETITION_COEF                     Default: 0.05
   EOS_BONUS_COEF                      Default: 0.05
-  WANDB_PROJECT                       Default: SwiftST
+  WANDB_PROJECT                       Default: SimEvolve
   WANDB_MODE                          Default: online
 USAGE
 }
@@ -75,7 +75,7 @@ ROOT_PATH="${ROOT_PATH:-${0:A:h}/../..}"
 CONFIG_FILE="${CONFIG_FILE:-${ROOT_PATH}/src/rl_post/config.yaml}"
 TRAIN_ENTRY="${TRAIN_ENTRY:-${ROOT_PATH}/src/rl_post/train.py}"
 ST_CONFIG_FILE="${ST_CONFIG_FILE:-${ROOT_PATH}/src/st_backbone/config.yaml}"
-WANDB_PROJECT="${WANDB_PROJECT:-SwiftST}"
+WANDB_PROJECT="${WANDB_PROJECT:-SimEvolve}"
 SAMPLING_ALPHA="${SAMPLING_ALPHA:-0.5}"
 SAMPLING_UNIT="${SAMPLING_UNIT:-lang_pair}"
 CHUNK_SIZE_SECONDS="${CHUNK_SIZE_SECONDS:-2.0}"
@@ -180,7 +180,7 @@ mkdir -p "${OUTPUT_DIR}"
 
 export PYTHONPATH="${ROOT_PATH}/src:${PYTHONPATH:-}"
 export UV_CACHE_DIR="${ROOT_PATH}/.uv-cache"
-export MPLCONFIGDIR="${MPLCONFIGDIR:-/tmp/swiftst-matplotlib}"
+export MPLCONFIGDIR="${MPLCONFIGDIR:-/tmp/simevolve-matplotlib}"
 mkdir -p "${MPLCONFIGDIR}"
 
 device_value="cuda"
@@ -252,7 +252,7 @@ if [[ -n "${RESUME_FROM}" ]]; then
   set_args+=(--set "output.resume_from='${RESUME_FROM}'")
 fi
 
-echo "SwiftST multilingual GRPO post-training"
+echo "SimEvolve multilingual GRPO post-training"
 echo "  sources:       $#"
 echo "  manifest list: ${MANIFEST_LIST}"
 echo "  checkpoint:    ${checkpoint}"

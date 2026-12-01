@@ -123,7 +123,7 @@ PY
 
     export PYTHONPATH=${ROOT_PATH}/src:${PYTHONPATH:-}
     export UV_CACHE_DIR=${ROOT_PATH}/.uv-cache
-    export MPLCONFIGDIR=${MPLCONFIGDIR:-/tmp/swiftst-matplotlib}
+    export MPLCONFIGDIR=${MPLCONFIGDIR:-/tmp/simevolve-matplotlib}
     mkdir -p "${MPLCONFIGDIR}"
 
     cmd=(
@@ -152,7 +152,7 @@ PY
     fi
 
     echo "------------------------------------------------"
-    echo "SimulEval SwiftST ${policy_name} evaluation"
+    echo "SimulEval SimEvolve ${policy_name} evaluation"
     echo "src=${src_lang}, tgt=${tgt_lang}, device=${runtime_device}, chunk=${chunk_size}s (${chunk_ms}ms)"
     echo "latency_unit=${latency_unit}, sacrebleu_tokenizer=${sacrebleu_tokenizer}"
     echo "data=${eval_data_path}"

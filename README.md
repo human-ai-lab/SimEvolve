@@ -1,6 +1,6 @@
-# SwiftST
+# SimEvolve
 
-SwiftST is a research project for streaming speech translation. It includes multilingual SFT, XCOMET-based RL post-training, streaming evaluation, analysis tools, and a local browser demo.
+SimEvolve is a research project for streaming speech translation. It includes multilingual SFT, XCOMET-based RL post-training, streaming evaluation, analysis tools, and a local browser demo.
 
 ## Quick Start
 
@@ -9,8 +9,8 @@ SwiftST is a research project for streaming speech translation. It includes mult
 - Clone with submodules:
 
   ```bash
-  git clone --recurse-submodules <swiftst-repo-url>
-  cd SwiftST
+  git clone --recurse-submodules <simevolve-repo-url>
+  cd SimEvolve
   ```
 
   > **Note**: If the repository was cloned without submodules, initialize them afterwards:

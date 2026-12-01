@@ -29,8 +29,8 @@ logger = logging.getLogger(__name__)
 _CJK_LANGUAGES = {"ja", "ko", "zh", "zh-cn", "zh-tw"}
 
 
-class BaseSwiftSTChunkProcessor(SpeechProcessor):
-    """Shared SwiftST SimulStream processor plumbing.
+class BaseSimEvolveChunkProcessor(SpeechProcessor):
+    """Shared SimEvolve SimulStream processor plumbing.
 
     Concrete processors implement their own ``process_chunk`` strategy while
     this base class owns model loading, runtime config parsing, language
@@ -75,7 +75,7 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
 
         default_device = "cuda" if torch.cuda.is_available() else "cpu"
         device = torch.device(getattr(config, "device", default_device))
-        logger.info("Loading SwiftST model on %s.", device)
+        logger.info("Loading SimEvolve model on %s.", device)
         model = create_st_model(model_config)
 
         checkpoint = getattr(config, "checkpoint", None) or getattr(
@@ -91,7 +91,7 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
                 weights_only=True,
             )
             model.load_state_dict(state, strict=True)
-            logger.info("Loaded SwiftST checkpoint: %s", checkpoint_path)
+            logger.info("Loaded SimEvolve checkpoint: %s", checkpoint_path)
 
         model.to(device)
         model.eval()
@@ -126,7 +126,7 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
 
     def _reset_streaming_state(self) -> None:
         if self._model is None:
-            raise RuntimeError("SwiftST model is not loaded.")
+            raise RuntimeError("SimEvolve model is not loaded.")
 
         self._stream_state = self._model.init_streaming_state(
             src_lang=self.source_language,
@@ -144,13 +144,13 @@ class BaseSwiftSTChunkProcessor(SpeechProcessor):
 
     def _copy_streaming_state(self) -> StreamingSTState:
         if self._stream_state is None:
-            raise RuntimeError("SwiftST streaming state is not initialized.")
+            raise RuntimeError("SimEvolve streaming state is not initialized.")
         return StreamingSTState(
             past_key_values=copy.deepcopy(self._stream_state.past_key_values)
         )
 
 
-SwiftSTBaseProcessor = BaseSwiftSTChunkProcessor
+SimEvolveBaseProcessor = BaseSimEvolveChunkProcessor
 
 
 def _empty_output() -> IncrementalOutput:
@@ -226,7 +226,7 @@ def _resolve_checkpoint_path(path: Path) -> Path:
                 f"exact shard path instead: {path}"
             )
 
-    raise FileNotFoundError(f"SwiftST checkpoint not found: {path}")
+    raise FileNotFoundError(f"SimEvolve checkpoint not found: {path}")
 
 
 def _make_decode_config(raw: object, fallback: DecodeConfig) -> DecodeConfig:
@@ -240,3 +240,9 @@ def _make_decode_config(raw: object, fallback: DecodeConfig) -> DecodeConfig:
         return DecodeConfig(**{**fallback.__dict__, **vars(raw)})
 
     return fallback
+
+# Compatibility with previously generated processor configurations.
+BaseSimPOTransChunkProcessor = BaseSimEvolveChunkProcessor
+SimPOTransBaseProcessor = SimEvolveBaseProcessor
+BaseSwiftSTChunkProcessor = BaseSimEvolveChunkProcessor
+SwiftSTBaseProcessor = SimEvolveBaseProcessor

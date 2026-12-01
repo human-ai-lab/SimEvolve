@@ -49,7 +49,7 @@ fi
 ROOT_PATH="${ROOT_PATH:-${0:A:h}}"
 CONFIG_FILE="${CONFIG_FILE:-${ROOT_PATH}/src/st_backbone/config.yaml}"
 TRAIN_ENTRY="${TRAIN_ENTRY:-${ROOT_PATH}/src/st_backbone/train.py}"
-WANDB_PROJECT="${WANDB_PROJECT:-SwiftST}"
+WANDB_PROJECT="${WANDB_PROJECT:-SimEvolve}"
 MASTER_ADDR="${MASTER_ADDR:-127.0.0.1}"
 MASTER_PORT="${MASTER_PORT:-${MASTER_PORT:-29500}}"
 SAMPLING_ALPHA="${SAMPLING_ALPHA:-0.5}"
@@ -109,7 +109,7 @@ common_args=(
   --config "common.metric_recorders.wandb.run_name='${wandb_name}'"
 )
 
-echo "SwiftST multilingual SFT training"
+echo "SimEvolve multilingual SFT training"
 echo "  sources:       $#"
 echo "  manifest list: ${MANIFEST_LIST}"
 echo "  train split:   ${TRAIN_SPLIT}"

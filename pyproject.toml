@@ -1,5 +1,5 @@
 [project]
-name = "swiftst"
+name = "simevolve"
 version = "0.1.0"
 description = "Research code for streaming speech translation training, evaluation, and demo workflows."
 readme = "README.md"

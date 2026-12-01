@@ -112,7 +112,7 @@ require_command uv
 
 export PYTHON_VERSION
 
-echo "SwiftST environment setup"
+echo "SimEvolve environment setup"
 echo "Root: ${ROOT_PATH}"
 echo "Python: ${PYTHON_VERSION}"
 

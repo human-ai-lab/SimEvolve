@@ -20,7 +20,7 @@ from simulstream.server.speech_processors.incremental_output import (
 )
 
 from stream_eval.processor.base_processor import (
-    BaseSwiftSTChunkProcessor,
+    BaseSimEvolveChunkProcessor,
     _empty_output,
     _normalize_incremental_text,
 )
@@ -198,8 +198,8 @@ def load_simulsense_weight_predictor(
     return SimulSenseWeightPredictor.from_state_dict(state_dict)
 
 
-class SimulSenseChunkProcessor(BaseSwiftSTChunkProcessor):
-    """SwiftST dialogue streaming gated by a SimulSense sense-unit policy."""
+class SimulSenseChunkProcessor(BaseSimEvolveChunkProcessor):
+    """SimEvolve dialogue streaming gated by a SimulSense sense-unit policy."""
 
     _weight_predictor: ClassVar[SimulSenseWeightPredictor | None] = None
 
@@ -229,7 +229,7 @@ class SimulSenseChunkProcessor(BaseSwiftSTChunkProcessor):
         logger.info("Loading SimulSense detector from %s.", simulsense_path)
         predictor = load_simulsense_weight_predictor(simulsense_path)
         if cls._model is None:
-            raise RuntimeError("SwiftST model is not loaded.")
+            raise RuntimeError("SimEvolve model is not loaded.")
 
         predictor.to(device=cls._model.device, dtype=cls._model.dtype)
         predictor.eval()
@@ -238,7 +238,7 @@ class SimulSenseChunkProcessor(BaseSwiftSTChunkProcessor):
     @torch.no_grad()
     def process_chunk(self, waveform: np.float32) -> IncrementalOutput:
         if self._model is None or self._device is None:
-            raise RuntimeError("SwiftST model is not loaded.")
+            raise RuntimeError("SimEvolve model is not loaded.")
 
         if waveform.size == 0:
             return _empty_output()
@@ -256,7 +256,7 @@ class SimulSenseChunkProcessor(BaseSwiftSTChunkProcessor):
             )
         ):
             logger.debug(
-                "Resetting SwiftST SimulSense state before appending %.3f seconds "
+                "Resetting SimEvolve SimulSense state before appending %.3f seconds "
                 "to %.3f seconds of speech context.",
                 chunk_seconds,
                 self._speech_context_seconds,
@@ -353,7 +353,7 @@ class SimulSenseChunkProcessor(BaseSwiftSTChunkProcessor):
     @torch.no_grad()
     def _should_write(self) -> bool:
         if self._model is None or self._weight_predictor is None:
-            raise RuntimeError("SwiftST model or SimulSense detector is not loaded.")
+            raise RuntimeError("SimEvolve model or SimulSense detector is not loaded.")
         if self._speech_context_audio is None:
             return False
 
@@ -428,7 +428,7 @@ class SimulSenseChunkProcessor(BaseSwiftSTChunkProcessor):
 
     def _current_encoder_states(self) -> torch.Tensor:
         if self._model is None or self._speech_context_audio is None:
-            raise RuntimeError("SwiftST model or speech context is not available.")
+            raise RuntimeError("SimEvolve model or speech context is not available.")
 
         speech_context_len = int(self._speech_context_audio.numel())
         if (
@@ -450,7 +450,7 @@ class SimulSenseChunkProcessor(BaseSwiftSTChunkProcessor):
         current_num_samples: int,
     ) -> torch.Tensor:
         if self._model is None:
-            raise RuntimeError("SwiftST model is not loaded.")
+            raise RuntimeError("SimEvolve model is not loaded.")
 
         current_len = max(
             1,
@@ -465,7 +465,7 @@ class SimulSenseChunkProcessor(BaseSwiftSTChunkProcessor):
         state: StreamingSTState,
     ) -> tuple[torch.Tensor, StreamingSTState]:
         if self._model is None or self._device is None:
-            raise RuntimeError("SwiftST model is not loaded.")
+            raise RuntimeError("SimEvolve model is not loaded.")
 
         if state.past_key_values is None:
             state = self._model.init_streaming_state(
@@ -519,13 +519,17 @@ class SimulSenseChunkProcessor(BaseSwiftSTChunkProcessor):
         return outputs.sequences, next_state
 
 
-SwiftSTChunkProcessor = SimulSenseChunkProcessor
+SimEvolveChunkProcessor = SimulSenseChunkProcessor
 
 __all__ = [
     "LANGUAGE_TO_SIMULSENSE_ID",
     "SimulSenseChunkProcessor",
     "SimulSenseWeightPredictor",
-    "SwiftSTChunkProcessor",
+    "SimEvolveChunkProcessor",
     "load_simulsense_weight_predictor",
     "normalize_simulsense_state_dict",
 ]
+
+# Compatibility with previously generated processor configurations.
+SimPOTransChunkProcessor = SimEvolveChunkProcessor
+SwiftSTChunkProcessor = SimEvolveChunkProcessor

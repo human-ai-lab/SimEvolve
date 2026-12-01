@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT_DIR = Path(__file__).resolve().parents[1]
 MAGICTTS_DIR = ROOT_DIR / "third_party" / "MAGIC-TTS"
 RUN_MAGICTTS = MAGICTTS_DIR / "inference" / "run_magictts.py"
-REEXEC_ENV = "SWIFTST_MAGICTTS_SAMPLE_REEXEC"
+REEXEC_ENV = "SIMEVOLVE_MAGICTTS_SAMPLE_REEXEC"
 
 ZH_TEXT_SEED = "前方路口左转请注意安全保持车距缓慢通过今天阳光很好我们继续向前行驶"
 EN_WORD_SEED = (
@@ -24,7 +24,7 @@ EN_WORD_SEED = (
 
 
 def default_magictts_python() -> Path | None:
-    configured = os.environ.get("SWIFTST_MAGICTTS_PYTHON")
+    configured = os.environ.get("SIMEVOLVE_MAGICTTS_PYTHON")
     if configured:
         return Path(configured)
     for candidate in (

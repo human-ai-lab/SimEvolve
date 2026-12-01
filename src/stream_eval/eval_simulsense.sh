@@ -25,7 +25,7 @@ Environment overrides:
   INFERENCE_PROMPT=src/st_backbone/st_prompt.json
   BASE_CONFIG=src/stream_eval/config/simulsense_processor.yaml
   EXP_ROOT=exp_results/stream_results
-  PROCESSOR_NAME=SwiftST-simulsense
+  PROCESSOR_NAME=SimEvolve-simulsense
 
 SimulSense evaluation defaults to a 2.0 second speech chunk; override CHUNK_SIZE to change it.
 The optional exp_name defaults to simulsense and writes final results under:
@@ -70,7 +70,7 @@ inference_prompt=${INFERENCE_PROMPT:-${ROOT_PATH}/src/st_backbone/st_prompt.json
 base_config=${BASE_CONFIG:-${SCRIPT_DIR}/config/simulsense_processor.yaml}
 simulsense_path=${SIMULSENSE_PATH:-checkpoints/simulsense}
 exp_root=${EXP_ROOT:-${ROOT_PATH}/exp_results/stream_results}
-processor_name=${PROCESSOR_NAME:-SwiftST-simulsense}
+processor_name=${PROCESSOR_NAME:-SimEvolve-simulsense}
 
 case "${device_arg}" in
     cpu|cuda|cuda:*)
@@ -116,7 +116,7 @@ fi
 
 export PYTHONPATH=${ROOT_PATH}/src:${PYTHONPATH:-}
 export UV_CACHE_DIR=${ROOT_PATH}/.uv-cache
-export MPLCONFIGDIR=${MPLCONFIGDIR:-/tmp/swiftst-matplotlib}
+export MPLCONFIGDIR=${MPLCONFIGDIR:-/tmp/simevolve-matplotlib}
 mkdir -p "${MPLCONFIGDIR}"
 export SRC_LANG=${src_lang}
 export TGT_LANG=${tgt_lang}
@@ -227,7 +227,7 @@ with open(dst_path, "w", encoding="utf-8") as f:
 PY
 
     echo "------------------------------------------------"
-    echo "SimulStream SwiftST ${processor_name} evaluation"
+    echo "SimulStream SimEvolve ${processor_name} evaluation"
     echo "src=${src_lang}, tgt=${tgt_lang}, device=${runtime_device}, chunk=${chunk_size}s, threshold=${threshold}"
     echo "decode=sample=${do_sample}, beam=${beam_size}, temp=${temperature}, top_p=${top_p}, top_k=${top_k}, max_new=${max_new_tokens}"
     echo "max_speech_context=${max_speech_context_seconds}s"

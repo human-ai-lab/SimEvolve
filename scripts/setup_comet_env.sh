@@ -43,7 +43,7 @@ print(site.getsitepackages()[0])
 PY
 )"
 
-echo "${MAIN_SITE_PACKAGES}" > "${COMET_SITE_PACKAGES}/swiftst-main-venv.pth"
+echo "${MAIN_SITE_PACKAGES}" > "${COMET_SITE_PACKAGES}/simevolve-main-venv.pth"
 
 "${COMET_VENV}/bin/python" - <<'PY'
 import comet
