@@ -2,7 +2,7 @@
 
 <div align="center">
 
-[![Models](https://img.shields.io/badge/Models-Hugging%20Face-blue?logo=huggingface)](https://huggingface.co/tan-ht/SimPOTrans)
+[![Models](https://img.shields.io/badge/Models-Hugging%20Face-blue?logo=huggingface)](https://huggingface.co/tan-ht/SimEvolve)
 [![Demo](https://img.shields.io/badge/Demo-Website-green)](https://tan-ht.github.io/naist-simulst-demo/)
 
 **Multilingual speech translation · Supervised fine-tuning · RL post-training · Streaming inference**

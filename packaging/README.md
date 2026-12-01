@@ -29,8 +29,8 @@ downloaded separately at recorded revisions by the release setup script.
 Release adjustments use offline experiment tracking and a local-only demo by
 default, remove personal voice presets, and replace the evaluation call into the
 excluded analysis directory with a direct MetricX evaluation entry point.
-README examples describe the actual SimEvolve entry points; model and paper
-release links are intentionally omitted.
+README examples describe the actual SimEvolve entry points and link to the
+released model repository; the paper link is intentionally omitted.
 
 The release checker validates syntax, private path/credential patterns, excluded
 files, and the file checksum manifest. These checks do not replace GPU training
