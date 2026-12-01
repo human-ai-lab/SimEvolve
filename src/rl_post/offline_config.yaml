@@ -1,4 +1,4 @@
-# Offline GRPO post-training for the SFT SimPOTrans backbone on full-utterance ST.
+# Offline GRPO post-training for the SFT SimEvolve backbone on full-utterance ST.
 # Copy this file and override paths/checkpoints for an actual run.
 
 model:
@@ -78,7 +78,7 @@ validation:
 wandb:
   enabled: false
   entity: null
-  project: SimPOTrans
+  project: SimEvolve
   run_id: null
   run_name: null
   group: null

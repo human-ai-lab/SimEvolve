@@ -1,2 +1,2 @@
-"""Utility scripts and helpers for SimPOTrans data preparation."""
+"""Utility scripts and helpers for SimEvolve data preparation."""
 

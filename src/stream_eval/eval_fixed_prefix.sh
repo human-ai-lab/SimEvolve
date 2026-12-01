@@ -12,7 +12,7 @@ Example:
 Environment overrides are the same as eval_fixed_dialogue.sh, including
 CHUNK_SIZES="1.0 1.5 2.0 3.0 4.0 5.0". BASE_CONFIG defaults to
 src/stream_eval/config/fixed_processor_prefix.yaml, and PROCESSOR_NAME
-defaults to SimPOTrans-fixed-prefix.
+defaults to SimEvolve-fixed-prefix.
 EOF
 }
 
@@ -25,7 +25,7 @@ SCRIPT_PATH=${(%):-%x}
 SCRIPT_DIR=${SCRIPT_PATH:A:h}
 
 export BASE_CONFIG=${BASE_CONFIG:-${SCRIPT_DIR}/config/fixed_processor_prefix.yaml}
-export PROCESSOR_NAME=${PROCESSOR_NAME:-SimPOTrans-fixed-prefix}
+export PROCESSOR_NAME=${PROCESSOR_NAME:-SimEvolve-fixed-prefix}
 
 if [[ $# -lt 6 && -z "${6:-}" ]]; then
     export OUTPUT_SUFFIX=${OUTPUT_SUFFIX:-prefix}

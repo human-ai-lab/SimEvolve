@@ -53,7 +53,7 @@ Optional environment variables:
   WHISPER_RT_CHUNK_SIZE_MS            Optional WhisperRT chunk size in milliseconds. Default: 300
   WHISPER_RT_MULTILINGUAL             Optional WhisperRT multilingual flag. Default: true
   FREEZE_ENCODER                      Ignored in RL; speech encoder is always frozen
-  WANDB_PROJECT                       Default: SimPOTrans
+  WANDB_PROJECT                       Default: SimEvolve
   WANDB_MODE                          Default: online
 USAGE
 }
@@ -75,7 +75,7 @@ ROOT_PATH="${ROOT_PATH:-${0:A:h}/../..}"
 CONFIG_FILE="${CONFIG_FILE:-${ROOT_PATH}/src/rl_post/config.yaml}"
 TRAIN_ENTRY="${TRAIN_ENTRY:-${ROOT_PATH}/src/rl_post/train.py}"
 ST_CONFIG_FILE="${ST_CONFIG_FILE:-${ROOT_PATH}/src/st_backbone/config.yaml}"
-WANDB_PROJECT="${WANDB_PROJECT:-SimPOTrans}"
+WANDB_PROJECT="${WANDB_PROJECT:-SimEvolve}"
 SAMPLING_ALPHA="${SAMPLING_ALPHA:-0.5}"
 SAMPLING_UNIT="${SAMPLING_UNIT:-lang_pair}"
 CHUNK_SIZE_SECONDS="${CHUNK_SIZE_SECONDS:-2.0}"
@@ -175,7 +175,7 @@ mkdir -p "${OUTPUT_DIR}"
 
 export PYTHONPATH="${ROOT_PATH}/src:${PYTHONPATH:-}"
 export UV_CACHE_DIR="${ROOT_PATH}/.uv-cache"
-export MPLCONFIGDIR="${MPLCONFIGDIR:-/tmp/simpotrans-matplotlib}"
+export MPLCONFIGDIR="${MPLCONFIGDIR:-/tmp/simevolve-matplotlib}"
 mkdir -p "${MPLCONFIGDIR}"
 
 device_value="cuda"
@@ -261,7 +261,7 @@ if [[ -n "${RESUME_FROM}" ]]; then
   set_args+=(--set "output.resume_from='${RESUME_FROM}'")
 fi
 
-echo "SimPOTrans multilingual GRPO post-training"
+echo "SimEvolve multilingual GRPO post-training"
 echo "  sources:       $#"
 echo "  manifest list: ${MANIFEST_LIST}"
 echo "  checkpoint:    ${checkpoint}"

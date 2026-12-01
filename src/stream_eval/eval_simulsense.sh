@@ -28,7 +28,7 @@ Environment overrides:
   INFERENCE_PROMPT=src/st_backbone/st_prompt.json
   BASE_CONFIG=src/stream_eval/config/simulsense_processor.yaml
   EXP_ROOT=exp_results/stream_results
-  PROCESSOR_NAME=SimPOTrans-simulsense
+  PROCESSOR_NAME=SimEvolve-simulsense
   RUN_OMNISTEVAL=1
   OMNISTEVAL_BIN=OmniSTEval/.venv/bin/omnisteval
   RUN_METRICX=1
@@ -99,7 +99,7 @@ base_config=${BASE_CONFIG:-${SCRIPT_DIR}/config/simulsense_processor.yaml}
 simulsense_path=${SIMULSENSE_PATH:-checkpoints/simulsense}
 exp_root=${EXP_ROOT:-${ROOT_PATH}/exp_results/stream_results}
 run_omnisteval=${RUN_OMNISTEVAL:-1}
-processor_name=${PROCESSOR_NAME:-SimPOTrans-simulsense}
+processor_name=${PROCESSOR_NAME:-SimEvolve-simulsense}
 
 encoder_backend=${SPEECH_ENCODER_BACKEND:-}
 encoder_backend_norm=${encoder_backend:l}
@@ -153,7 +153,7 @@ fi
 
 export PYTHONPATH=${ROOT_PATH}/src:${PYTHONPATH:-}
 export UV_CACHE_DIR=${ROOT_PATH}/.uv-cache
-export MPLCONFIGDIR=${MPLCONFIGDIR:-/tmp/simpotrans-matplotlib}
+export MPLCONFIGDIR=${MPLCONFIGDIR:-/tmp/simevolve-matplotlib}
 mkdir -p "${MPLCONFIGDIR}"
 export SRC_LANG=${src_lang}
 export TGT_LANG=${tgt_lang}
@@ -283,7 +283,7 @@ with open(dst_path, "w", encoding="utf-8") as f:
 PY
 
     echo "------------------------------------------------"
-    echo "SimulStream SimPOTrans ${processor_name} evaluation"
+    echo "SimulStream SimEvolve ${processor_name} evaluation"
     echo "src=${src_lang}, tgt=${tgt_lang}, device=${runtime_device}, chunk=${chunk_size}s, threshold=${threshold}"
     echo "decode=${decode_mode}, sample=${do_sample}, beam=${beam_size}, temp=${temperature}, top_p=${top_p}, top_k=${top_k}, max_new=${max_new_tokens}"
     echo "max_speech_context=${max_speech_context_seconds}s"

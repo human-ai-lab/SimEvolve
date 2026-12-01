@@ -29,7 +29,7 @@ ST_DATASET_FAMILY = "st_train"
 
 @dataclass(kw_only=True)
 class STTrainRecipeConfig:
-    """SimPOTrans-specific knobs used directly by STTrainRecipe."""
+    """SimEvolve-specific knobs used directly by STTrainRecipe."""
     seed: int = 0
     num_accumulate: int = 1
     valid_splits: str | None = "valid"
@@ -49,7 +49,7 @@ class STTrainRecipeConfig:
 
 @dataclass(kw_only=True)
 class STModelSection(ModelSection):
-    """Default model section for the SimPOTrans ST model family."""
+    """Default model section for the SimEvolve ST model family."""
     family: str | None = ST_MODEL_FAMILY
     arch: str | None = "speech_to_text_base"
     dtype: torch.dtype = torch.bfloat16
@@ -79,7 +79,7 @@ class STTrainDatasetSection(DatasetSection):
 
 @dataclass(kw_only=True)
 class STTrainConfig:
-    """Top-level fairseq2 recipe configuration for SimPOTrans training."""
+    """Top-level fairseq2 recipe configuration for SimEvolve training."""
     model: STModelSection = field(default_factory=STModelSection)
     dataset: STTrainDatasetSection = field(default_factory=STTrainDatasetSection)
     recipe: STTrainRecipeConfig = field(default_factory=STTrainRecipeConfig)
@@ -124,7 +124,7 @@ class STTrainConfig:
             metric_recorders=MetricRecordersConfig(
                 wandb=WandbConfig(
                     enabled=True,
-                    project="SimPOTrans",
+                    project="SimEvolve",
                     run_name=None,
                 )
             ),

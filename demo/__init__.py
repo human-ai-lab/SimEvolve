@@ -1,1 +1,1 @@
-"""Standalone SimPOTrans fixed-dialogue demo server."""
+"""Standalone SimEvolve fixed-dialogue demo server."""

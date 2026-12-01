@@ -55,7 +55,7 @@ print(site.getsitepackages()[0])
 PY
 )
 
-echo "${MAIN_SITE_PACKAGES}" > "${METRICX_SITE_PACKAGES}/simpotrans-main-venv.pth"
+echo "${MAIN_SITE_PACKAGES}" > "${METRICX_SITE_PACKAGES}/simevolve-main-venv.pth"
 
 PYTHONPATH="${METRICX_REPO}" "${METRICX_VENV}/bin/python" - <<'PY'
 import torch

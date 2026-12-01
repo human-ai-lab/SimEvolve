@@ -113,7 +113,7 @@ require_command uv
 
 export PYTHON_VERSION
 
-echo "SimPOTrans environment setup"
+echo "SimEvolve environment setup"
 echo "Root: ${ROOT_PATH}"
 echo "Python: ${PYTHON_VERSION}"
 

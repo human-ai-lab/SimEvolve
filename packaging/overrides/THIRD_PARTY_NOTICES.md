@@ -1,6 +1,6 @@
 # Third-party components
 
-The root MIT license applies to SimPOTrans code. It does not replace the terms
+The root MIT license applies to SimEvolve code. It does not replace the terms
 of external code, pretrained weights, datasets, or voice recordings.
 
 | Component | Source | Distribution in this release |

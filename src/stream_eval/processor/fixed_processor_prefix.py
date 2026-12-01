@@ -14,7 +14,7 @@ from simulstream.server.speech_processors.incremental_output import (
 
 from st_backbone.model import StopOnTokens, _decode_generation_kwargs
 from stream_eval.processor.base_processor import (
-    BaseSimPOTransChunkProcessor,
+    BaseSimEvolveChunkProcessor,
     _empty_output,
     _normalize_incremental_text,
 )
@@ -22,7 +22,7 @@ from stream_eval.processor.base_processor import (
 logger = logging.getLogger(__name__)
 
 
-class SimPOTransChunkProcessor(BaseSimPOTransChunkProcessor):
+class SimEvolveChunkProcessor(BaseSimEvolveChunkProcessor):
     """Decode from one full speech prompt plus assistant prefix.
 
     Unlike ``fixed_processor_dialogue``, this processor does not keep an LLM
@@ -39,7 +39,7 @@ class SimPOTransChunkProcessor(BaseSimPOTransChunkProcessor):
     @torch.no_grad()
     def process_chunk(self, waveform: np.float32) -> IncrementalOutput:
         if self._model is None or self._device is None:
-            raise RuntimeError("SimPOTrans model is not loaded.")
+            raise RuntimeError("SimEvolve model is not loaded.")
 
         if waveform.size == 0:
             return _empty_output()
@@ -53,7 +53,7 @@ class SimPOTransChunkProcessor(BaseSimPOTransChunkProcessor):
             > self.max_speech_context_seconds
         ):
             logger.debug(
-                "Resetting SimPOTrans prefix prompt after %.3f seconds of "
+                "Resetting SimEvolve prefix prompt after %.3f seconds of "
                 "speech context.",
                 self._speech_context_seconds,
             )
@@ -100,7 +100,7 @@ class SimPOTransChunkProcessor(BaseSimPOTransChunkProcessor):
         speech_audio: torch.Tensor,
     ) -> torch.Tensor:
         if self._model is None:
-            raise RuntimeError("SimPOTrans model is not loaded.")
+            raise RuntimeError("SimEvolve model is not loaded.")
 
         speech_embeds = self._model.forward_adaptor(
             self._model.encode_speech(
@@ -163,3 +163,5 @@ class SimPOTransChunkProcessor(BaseSimPOTransChunkProcessor):
 
         return " ".join(token for token in self._history_text if token) + " "
 
+# Compatibility with previously generated processor configurations.
+SimPOTransChunkProcessor = SimEvolveChunkProcessor

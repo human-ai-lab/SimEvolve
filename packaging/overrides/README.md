@@ -1,4 +1,4 @@
-# SimPOTrans: Streaming Speech Translation
+# SimEvolve: Streaming Speech Translation
 
 <div align="center">
 
@@ -6,7 +6,7 @@
 
 </div>
 
-SimPOTrans is a research system for simultaneous speech translation. This
+SimEvolve is a research system for simultaneous speech translation. This
 repository provides multilingual supervised training, offline and streaming
 GRPO post-training, simultaneous and longform evaluation, and a browser demo
 with optional speech synthesis.
@@ -26,8 +26,8 @@ directory. Install `uv`, Git, Bash, Zsh, and Python 3.10 on Linux. GPU workflows
 need an NVIDIA driver compatible with the PyTorch environment in `uv.lock`.
 
 ```bash
-git clone https://github.com/Tan-ht/SimPOTrans.git
-cd SimPOTrans
+git clone https://github.com/Tan-ht/SimPOTrans.git SimEvolve
+cd SimEvolve
 bash scripts/fetch_third_party.sh
 uv sync --frozen
 source .venv/bin/activate
@@ -321,7 +321,7 @@ require the corresponding environments, checkpoints, and datasets.
 
 ## Third-party components
 
-SimPOTrans code is distributed under the [MIT License](LICENSE). Third-party
+SimEvolve code is distributed under the [MIT License](LICENSE). Third-party
 components retain their own terms; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 In particular, the bundled WhisperRT component declares **CC-BY-NC-4.0** and
 includes MIT-licensed Whisper code. Its terms are separate from this project's

@@ -35,7 +35,7 @@ from simulstream.server.speech_processors.incremental_output import (
 from tts import AudioChunk, build_tts_backend
 
 
-LOGGER = logging.getLogger("simpotrans.demo")
+LOGGER = logging.getLogger("simevolve.demo")
 ROOT_DIR = Path(__file__).resolve().parents[1]
 DEMO_DIR = Path(__file__).resolve().parent
 DEFAULT_WEB_DIR = DEMO_DIR / "web"
@@ -200,7 +200,7 @@ class InputPromptAudioRecorder:
         waveform = np.frombuffer(bytes(self.buffer), dtype=np.int16)[:samples]
         handle = tempfile.NamedTemporaryFile(
             suffix=".wav",
-            prefix="simpotrans-tts-prompt-",
+            prefix="simevolve-tts-prompt-",
             dir="/tmp",
             delete=False,
         )
@@ -427,7 +427,7 @@ class TTSRuntime:
         self.process = self._mp_context.Process(
             target=_tts_consumer_process,
             args=(config_payload, str(ROOT_DIR), self.text_queue, self.audio_queue, self.control_queue),
-            name="simpotrans-tts-runtime",
+            name="simevolve-tts-runtime",
             daemon=True,
         )
         self.process.start()
@@ -544,7 +544,7 @@ class TTSAudioWebSocketServer:
         self._startup_error = None
         self._thread = threading.Thread(
             target=self._run_thread,
-            name="simpotrans-tts-audio-ws",
+            name="simevolve-tts-audio-ws",
             daemon=True,
         )
         self._thread.start()
@@ -2038,7 +2038,7 @@ async def main(args: argparse.Namespace) -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser("simpotrans_demo_server")
+    parser = argparse.ArgumentParser("simevolve_demo_server")
     parser.add_argument(
         "--server-config",
         type=Path,

@@ -1,1 +1,1 @@
-"""SimulStream speech processors for SimPOTrans streaming evaluation."""
+"""SimulStream speech processors for SimEvolve streaming evaluation."""

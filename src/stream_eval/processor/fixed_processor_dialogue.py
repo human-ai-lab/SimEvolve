@@ -15,7 +15,7 @@ from simulstream.server.speech_processors.incremental_output import (
 from st_backbone.model import SpeechEncoderNotReadyError
 
 from stream_eval.processor.base_processor import (
-    BaseSimPOTransChunkProcessor,
+    BaseSimEvolveChunkProcessor,
     _empty_output,
     _load_model_config,
     _make_decode_config,
@@ -31,7 +31,7 @@ _INVALID_TRANSLATION_MARKERS = ("[Music]", "[Speaker]", "（音乐）")
 _HISTORY_POLICIES = {"none", "soft", "punctuation", "fixed", "kv"}
 
 __all__ = [
-    "SimPOTransChunkProcessor",
+    "SimEvolveChunkProcessor",
     "_empty_output",
     "_load_model_config",
     "_make_decode_config",
@@ -45,8 +45,8 @@ def _ends_with_terminal_punctuation(text: str) -> bool:
     return stripped.endswith((".", "!", "?", "。", "！", "？"))
 
 
-class SimPOTransChunkProcessor(BaseSimPOTransChunkProcessor):
-    """Chunk-by-chunk SimPOTrans decoding with dialogue-style KV cache."""
+class SimEvolveChunkProcessor(BaseSimEvolveChunkProcessor):
+    """Chunk-by-chunk SimEvolve decoding with dialogue-style KV cache."""
 
     def __init__(self, config: SimpleNamespace) -> None:
         super().__init__(config)
@@ -102,7 +102,7 @@ class SimPOTransChunkProcessor(BaseSimPOTransChunkProcessor):
     @torch.no_grad()
     def process_chunk(self, waveform: np.float32) -> IncrementalOutput:
         if self._model is None or self._device is None:
-            raise RuntimeError("SimPOTrans model is not loaded.")
+            raise RuntimeError("SimEvolve model is not loaded.")
 
         if waveform.size == 0:
             return _empty_output()
@@ -150,11 +150,11 @@ class SimPOTransChunkProcessor(BaseSimPOTransChunkProcessor):
         if not text:
             return _empty_output()
         if _has_invalid_translation_marker(text):
-            logger.debug("Dropping SimPOTrans dialogue turn due to invalid marker: %r", text[:80])
+            logger.debug("Dropping SimEvolve dialogue turn due to invalid marker: %r", text[:80])
             return _empty_output()
         if self._has_dialogue_ngram_repetition(text):
             logger.debug(
-                "Dropping SimPOTrans dialogue turn due to repeated %d-gram: %r",
+                "Dropping SimEvolve dialogue turn due to repeated %d-gram: %r",
                 _DIALOGUE_REPETITION_NGRAM,
                 text[:80],
             )
@@ -245,7 +245,7 @@ class SimPOTransChunkProcessor(BaseSimPOTransChunkProcessor):
     ) -> None:
         if self._speech_context_seconds + chunk_seconds > self.max_speech_context_seconds:
             logger.debug(
-                "Resetting SimPOTrans dialogue context: "
+                "Resetting SimEvolve dialogue context: "
                 "speech_context_seconds=%.3f, next_chunk_seconds=%.3f, "
                 "max_speech_context_seconds=%.3f, kv_cache_len=%d, "
                 "history_turns=%d, uncommitted_samples=%d.",
@@ -282,7 +282,7 @@ class SimPOTransChunkProcessor(BaseSimPOTransChunkProcessor):
                 self._drop_oldest_speech_chunk()
         elif self._speech_context_seconds + chunk_seconds > self.max_speech_context_seconds:
             logger.debug(
-                "Resetting SimPOTrans speech context only: "
+                "Resetting SimEvolve speech context only: "
                 "speech_context_seconds=%.3f, next_chunk_seconds=%.3f, "
                 "max_speech_context_seconds=%.3f, kv_cache_len=%d, "
                 "history_turns=%d, uncommitted_samples=%d.",
@@ -442,7 +442,7 @@ class SimPOTransChunkProcessor(BaseSimPOTransChunkProcessor):
         dialogue_context_seconds = self._dialogue_context_seconds
         self.clear()
         logger.debug(
-            "Reset SimPOTrans dialogue context: reason=%s, "
+            "Reset SimEvolve dialogue context: reason=%s, "
             "speech_context_seconds=%.3f, unprocessed_seconds=%.3f, "
             "kv_cache_len=%d, history_turns=%d, history_words=%d, "
             "dialogue_context_seconds=%.3f, extra=%s.",
@@ -546,3 +546,6 @@ def _slice_cache_tensor(tensor: torch.Tensor, ranges: list[tuple[int, int]]) -> 
 
 def _ranges_total_len(ranges: list[tuple[int, int]]) -> int:
     return sum(max(0, end - start) for start, end in ranges)
+
+# Compatibility with previously generated processor configurations.
+SimPOTransChunkProcessor = SimEvolveChunkProcessor

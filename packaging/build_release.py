@@ -127,16 +127,16 @@ def build(output: Path) -> None:
 
 
 def main() -> None:
-    output = PACKAGING / "SimPOTrans"
+    output = PACKAGING / "SimEvolve"
     if output.exists():
-        raise SystemExit("packaging/SimPOTrans already exists; move it aside before rebuilding.")
-    with tempfile.TemporaryDirectory(prefix="simpotrans-release-") as temporary:
-        stage = Path(temporary) / "SimPOTrans"
+        raise SystemExit("packaging/SimEvolve already exists; move it aside before rebuilding.")
+    with tempfile.TemporaryDirectory(prefix="simevolve-release-") as temporary:
+        stage = Path(temporary) / "SimEvolve"
         stage.mkdir()
         build(stage)
         subprocess.run(["python3", str(stage / "scripts/check_release.py")], cwd=stage, check=True)
         shutil.copytree(stage, output)
-    archive = PACKAGING / "SimPOTrans-source.tar.gz"
+    archive = PACKAGING / "SimEvolve-source.tar.gz"
     # Fixed ordering/timestamps and anonymous owners make archives reproducible.
     with archive.open("wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as compressed:
         with tarfile.open(fileobj=compressed, mode="w") as tar:
@@ -144,7 +144,7 @@ def main() -> None:
                 if not path.is_file():
                     continue
                 content = path.read_bytes()
-                info = tarfile.TarInfo("SimPOTrans/" + str(path.relative_to(output)))
+                info = tarfile.TarInfo("SimEvolve/" + str(path.relative_to(output)))
                 info.size = len(content)
                 info.mode = path.stat().st_mode & 0o777
                 tar.addfile(info, io.BytesIO(content))

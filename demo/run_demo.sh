@@ -80,7 +80,7 @@ trap cleanup EXIT
 
 export PYTHONPATH="${ROOT_DIR}/src:${ROOT_DIR}:${PYTHONPATH:-}"
 export UV_CACHE_DIR="${ROOT_DIR}/.uv-cache"
-export MPLCONFIGDIR="${MPLCONFIGDIR:-/tmp/simpotrans-matplotlib}"
+export MPLCONFIGDIR="${MPLCONFIGDIR:-/tmp/simevolve-matplotlib}"
 mkdir -p "${MPLCONFIGDIR}"
 
 cd "${ROOT_DIR}"
@@ -93,7 +93,7 @@ case "${cloudflare_tunnel:l}" in
             echo "Install cloudflared or run with CLOUDFLARE_TUNNEL=false." >&2
             exit 2
         fi
-        runtime_server_config=$(mktemp /tmp/simpotrans-demo-server-cloudflare.XXXXXX.yaml)
+        runtime_server_config=$(mktemp /tmp/simevolve-demo-server-cloudflare.XXXXXX.yaml)
         temp_files+=("${runtime_server_config}")
         uv run python - "${SERVER_CONFIG}" "${runtime_server_config}" <<'PYCONFIG'
 import sys
@@ -132,7 +132,7 @@ with open(sys.argv[1], "r", encoding="utf-8") as f:
 print(int(config.get("http_port", 7860)))
 PYPORT
 )
-        cloudflared_log=$(mktemp /tmp/simpotrans-demo-cloudflared.XXXXXX.log)
+        cloudflared_log=$(mktemp /tmp/simevolve-demo-cloudflared.XXXXXX.log)
         temp_files+=("${cloudflared_log}")
         echo "Starting Cloudflare quick tunnel for http://localhost:${http_port} ..."
         cloudflared tunnel --url "http://localhost:${http_port}" >"${cloudflared_log}" 2>&1 &
@@ -213,7 +213,7 @@ if [[ -n "${device_arg}" || -n "${decode_mode_arg}" ]]; then
         esac
     fi
 
-    runtime_speech_config=$(mktemp /tmp/simpotrans-demo-fixed-dialogue-vad.XXXXXX.yaml)
+    runtime_speech_config=$(mktemp /tmp/simevolve-demo-fixed-dialogue-vad.XXXXXX.yaml)
     temp_files+=("${runtime_speech_config}")
     uv run python - "${SPEECH_PROCESSOR_CONFIG}" "${runtime_speech_config}" "${runtime_device}" "${runtime_visible_devices}" "${runtime_decode_mode}" "${beam_size}" <<'PY'
 import sys
@@ -273,7 +273,7 @@ if [[ -n "${tts_enabled_arg}" ]]; then
             ;;
     esac
 
-    runtime_tts_config=$(mktemp /tmp/simpotrans-demo-processor-tts.XXXXXX.yaml)
+    runtime_tts_config=$(mktemp /tmp/simevolve-demo-processor-tts.XXXXXX.yaml)
     temp_files+=("${runtime_tts_config}")
     uv run python - "${runtime_speech_config}" "${runtime_tts_config}" "${runtime_tts_enabled}" "${TTS_VISIBLE_DEVICES:-}" <<PY
 import sys

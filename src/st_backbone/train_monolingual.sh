@@ -32,7 +32,7 @@ fi
 ROOT_PATH="${ROOT_PATH:-${0:A:h}}"
 CONFIG_FILE="${CONFIG_FILE:-${ROOT_PATH}/src/st_backbone/config.yaml}"
 TRAIN_ENTRY="${TRAIN_ENTRY:-${ROOT_PATH}/src/st_backbone/train.py}"
-WANDB_PROJECT="${WANDB_PROJECT:-SimPOTrans}"
+WANDB_PROJECT="${WANDB_PROJECT:-SimEvolve}"
 MASTER_ADDR="${MASTER_ADDR:-127.0.0.1}"
 MASTER_PORT="${MASTER_PORT:-29500}"
 VALIDATE_CHECKPOINT_EVERY_N_STEPS="${VALIDATE_CHECKPOINT_EVERY_N_STEPS:-2000}"
@@ -61,7 +61,7 @@ common_args=(
   --config "common.metric_recorders.wandb.run_name='${wandb_name}'"
 )
 
-echo "SimPOTrans SFT training"
+echo "SimEvolve SFT training"
 echo "  src/tgt:      ${src_lang}-${tgt_lang}"
 echo "  dataset:      ${dataset}"
 echo "  data root:    ${DATA_ROOT}"

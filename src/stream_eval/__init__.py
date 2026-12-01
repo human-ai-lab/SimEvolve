@@ -1,1 +1,1 @@
-"""Streaming evaluation utilities for SimPOTrans."""
+"""Streaming evaluation utilities for SimEvolve."""

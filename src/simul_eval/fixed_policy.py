@@ -14,15 +14,15 @@ from simuleval.agents.actions import ReadAction, WriteAction
 from simuleval.agents.states import AgentStates
 from simuleval.utils import entrypoint
 
-from stream_eval.processor.fixed_processor_dialogue import SimPOTransChunkProcessor
+from stream_eval.processor.fixed_processor_dialogue import SimEvolveChunkProcessor
 from simulstream.server.speech_processors import SAMPLE_RATE
 
 logger = logging.getLogger(__name__)
 
 
 @entrypoint
-class SimPOTransFixedPolicy(SpeechToTextAgent):
-    """SimulEval speech-to-text policy backed by SimPOTransChunkProcessor."""
+class SimEvolveFixedPolicy(SpeechToTextAgent):
+    """SimulEval speech-to-text policy backed by SimEvolveChunkProcessor."""
 
     _loaded_signature: ClassVar[tuple | None] = None
 
@@ -37,7 +37,7 @@ class SimPOTransFixedPolicy(SpeechToTextAgent):
 
         self.processor_config = self._make_processor_config(args)
         self._load_processor_model(args, self.processor_config)
-        self.processor = SimPOTransChunkProcessor(self.processor_config)
+        self.processor = SimEvolveChunkProcessor(self.processor_config)
 
     @staticmethod
     def add_args(parser: ArgumentParser) -> None:
@@ -108,21 +108,21 @@ class SimPOTransFixedPolicy(SpeechToTextAgent):
             bool(args.llm_raw_kv_cache),
         )
         if cls._loaded_signature != signature:
-            SimPOTransChunkProcessor._model = None
-            SimPOTransChunkProcessor._device = None
-            SimPOTransChunkProcessor._decode_config = None
-            SimPOTransChunkProcessor.load_model(config)
+            SimEvolveChunkProcessor._model = None
+            SimEvolveChunkProcessor._device = None
+            SimEvolveChunkProcessor._decode_config = None
+            SimEvolveChunkProcessor.load_model(config)
             cls._loaded_signature = signature
         else:
-            SimPOTransChunkProcessor.load_model(config)
+            SimEvolveChunkProcessor.load_model(config)
 
     def to(self, device: str, *args, **kwargs) -> None:
         del args, kwargs
         target_device = torch.device(device)
-        model = SimPOTransChunkProcessor._model
-        if model is not None and SimPOTransChunkProcessor._device != target_device:
+        model = SimEvolveChunkProcessor._model
+        if model is not None and SimEvolveChunkProcessor._device != target_device:
             model.to(target_device)
-            SimPOTransChunkProcessor._device = target_device
+            SimEvolveChunkProcessor._device = target_device
 
     def reset(self) -> None:
         super().reset()
@@ -172,3 +172,6 @@ class SimPOTransFixedPolicy(SpeechToTextAgent):
             audio = F.resample(audio, sample_rate, SAMPLE_RATE)
 
         return audio.cpu().numpy().astype(np.float32, copy=False)
+
+# Compatibility with previously generated processor configurations.
+SimPOTransFixedPolicy = SimEvolveFixedPolicy

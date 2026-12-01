@@ -255,7 +255,7 @@ MANIFEST_PY
 
 export PYTHONPATH=${ROOT_PATH}/src:${PYTHONPATH:-}
 export UV_CACHE_DIR=${ROOT_PATH}/.uv-cache
-export MPLCONFIGDIR=${MPLCONFIGDIR:-/tmp/simpotrans-matplotlib}
+export MPLCONFIGDIR=${MPLCONFIGDIR:-/tmp/simevolve-matplotlib}
 mkdir -p "${MPLCONFIGDIR}"
 
 postprocess_out_paths=()
@@ -336,7 +336,7 @@ CHUNK_PY
     fi
 
     echo "------------------------------------------------"
-    echo "SimulEval SimPOTrans ${run_name} evaluation"
+    echo "SimulEval SimEvolve ${run_name} evaluation"
     echo "src=${src_lang}, tgt=${tgt_lang}, device=${runtime_device}, chunk=${point_name} (${chunk_ms}ms)"
     echo "history_selection_policy=${history_selection_policy}, offline=${offline}, end_index=${end_index:-all}"
     echo "decode=${decode_mode}, sample=${do_sample}, beam=${beam_size}, temp=${temperature}, top_p=${top_p}, top_k=${top_k}, max_new=${max_new_tokens}"

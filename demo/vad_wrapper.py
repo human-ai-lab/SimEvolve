@@ -19,7 +19,7 @@ from simulstream.server.speech_processors.incremental_output import (
 
 
 class FixedDialogueVADProcessor(SpeechProcessor):
-    """Silero VAD wrapper for the SimPOTrans fixed dialogue streaming processor."""
+    """Silero VAD wrapper for the SimEvolve fixed dialogue streaming processor."""
 
     vad_model: ClassVar[object | None] = None
 
@@ -28,7 +28,7 @@ class FixedDialogueVADProcessor(SpeechProcessor):
         class_name = getattr(
             config,
             "base_speech_processor_class",
-            "stream_eval.processor.fixed_processor_dialogue.SimPOTransChunkProcessor",
+            "stream_eval.processor.fixed_processor_dialogue.SimEvolveChunkProcessor",
         )
         return speech_processor_class_load(class_name)
 

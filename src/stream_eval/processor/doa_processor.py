@@ -23,7 +23,7 @@ from stream_eval.processor.base_processor import (
     _normalize_incremental_text,
 )
 from stream_eval.processor.fixed_processor_prefix import (
-    SimPOTransChunkProcessor as _FixedPrefixChunkProcessor,
+    SimEvolveChunkProcessor as _FixedPrefixChunkProcessor,
 )
 
 logger = logging.getLogger(__name__)
@@ -31,7 +31,7 @@ _DEFAULT_AUDIO_FRAME_SAMPLES = 320
 
 
 class DOAChunkProcessor(_FixedPrefixChunkProcessor):
-    """Fixed-prefix SimPOTrans processor gated by decoder-only attention alignments."""
+    """Fixed-prefix SimEvolve processor gated by decoder-only attention alignments."""
 
     def __init__(self, config: SimpleNamespace) -> None:
         super().__init__(config)
@@ -65,7 +65,7 @@ class DOAChunkProcessor(_FixedPrefixChunkProcessor):
     @torch.no_grad()
     def process_chunk(self, waveform: np.float32) -> IncrementalOutput:
         if self._model is None or self._device is None:
-            raise RuntimeError("SimPOTrans model is not loaded.")
+            raise RuntimeError("SimEvolve model is not loaded.")
 
         if waveform.size == 0:
             return _empty_output()
@@ -242,7 +242,7 @@ class DOAChunkProcessor(_FixedPrefixChunkProcessor):
 
     def _generate_candidate_turn(self) -> tuple[torch.Tensor, torch.Tensor, int, int]:
         if self._model is None or self._speech_context_audio is None:
-            raise RuntimeError("SimPOTrans model is not loaded.")
+            raise RuntimeError("SimEvolve model is not loaded.")
 
         turn_embeds, audio_start, audio_end = self._prefix_turn_embeds_with_audio_span(
             self._speech_context_audio,
@@ -278,7 +278,7 @@ class DOAChunkProcessor(_FixedPrefixChunkProcessor):
         speech_audio: torch.Tensor,
     ) -> tuple[torch.Tensor, int, int]:
         if self._model is None:
-            raise RuntimeError("SimPOTrans model is not loaded.")
+            raise RuntimeError("SimEvolve model is not loaded.")
 
         speech_embeds = self._model.forward_adaptor(
             self._model.encode_speech([speech_audio])
@@ -329,7 +329,7 @@ class DOAChunkProcessor(_FixedPrefixChunkProcessor):
         audio_end: int,
     ) -> list[int]:
         if self._model is None or self._device is None:
-            raise RuntimeError("SimPOTrans model is not loaded.")
+            raise RuntimeError("SimEvolve model is not loaded.")
 
         token_count = int(tokens.size(1))
         if token_count == 0:
@@ -517,12 +517,15 @@ def _ends_with_terminal_punctuation(text: str) -> bool:
     return stripped.endswith((".", "!", "?", "。", "！", "？"))
 
 
-SimPOTransChunkProcessor = DOAChunkProcessor
+SimEvolveChunkProcessor = DOAChunkProcessor
 
 __all__ = [
     "DOAChunkProcessor",
-    "SimPOTransChunkProcessor",
+    "SimEvolveChunkProcessor",
     "_audio_alignments_from_attentions",
     "_stable_prefix_len_from_alignments",
     "_stable_prefix_len_from_attentions",
 ]
+
+# Compatibility with previously generated processor configurations.
+SimPOTransChunkProcessor = SimEvolveChunkProcessor

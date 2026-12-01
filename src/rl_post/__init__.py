@@ -1,1 +1,1 @@
-"""RL post-training utilities for SimPOTrans offline and streaming adaptation."""
+"""RL post-training utilities for SimEvolve offline and streaming adaptation."""

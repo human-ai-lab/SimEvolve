@@ -1,4 +1,4 @@
-type: stream_eval.processor.fixed_processor_dialogue.SimPOTransChunkProcessor
+type: stream_eval.processor.fixed_processor_dialogue.SimEvolveChunkProcessor
 speech_chunk_size: 0.3
 # History selection policy for fixed_dialogue evaluation.
 # soft: reset after soft_speech_context_reset_seconds when punctuation appears.

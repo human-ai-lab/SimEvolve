@@ -9,14 +9,14 @@ python3 packaging/build_release.py
 The builder exports an explicit set of committed source directories from `HEAD`,
 applies the release files in `overrides/`, and validates the result. It writes:
 
-- `SimPOTrans/`: the standalone public repository contents.
-- `SimPOTrans-source.tar.gz`: the same contents, without Git history or archive owner information.
+- `SimEvolve/`: the standalone public repository contents.
+- `SimEvolve-source.tar.gz`: the same contents, without Git history or archive owner information.
 - `SHA256SUMS`: the archive checksum.
 
 Only these generated outputs are intended for publication. The development
 repository and its history retain local research material. No remote is updated
 by this workflow. Generated outputs are ignored by Git; the builder and release
-overrides are versioned here. To rebuild, move the existing `SimPOTrans/` directory
+overrides are versioned here. To rebuild, move the existing `SimEvolve/` directory
 aside first; the builder refuses to overwrite it.
 
 The allowlist includes training, inference, standard evaluation, demo code,
@@ -29,7 +29,7 @@ downloaded separately at recorded revisions by the release setup script.
 Release adjustments use offline experiment tracking and a local-only demo by
 default, remove personal voice presets, and replace the evaluation call into the
 excluded analysis directory with a direct MetricX evaluation entry point.
-README examples describe the actual SimPOTrans entry points; model and paper
+README examples describe the actual SimEvolve entry points; model and paper
 release links are intentionally omitted.
 
 The release checker validates syntax, private path/credential patterns, excluded

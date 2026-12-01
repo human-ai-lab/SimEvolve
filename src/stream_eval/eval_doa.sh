@@ -29,7 +29,7 @@ Environment overrides:
   INFERENCE_PROMPT=src/st_backbone/st_prompt.json
   BASE_CONFIG=src/stream_eval/config/doa_processor.yaml
   EXP_ROOT=exp_results/stream_results
-  PROCESSOR_NAME=SimPOTrans-DOA-prefix
+  PROCESSOR_NAME=SimEvolve-DOA-prefix
   RUN_OMNISTEVAL=1
   OMNISTEVAL_BIN=OmniSTEval/.venv/bin/omnisteval
   RUN_METRICX=1
@@ -97,7 +97,7 @@ inference_prompt=${INFERENCE_PROMPT:-${ROOT_PATH}/src/st_backbone/st_prompt.json
 base_config=${BASE_CONFIG:-${SCRIPT_DIR}/config/doa_processor.yaml}
 exp_root=${EXP_ROOT:-${ROOT_PATH}/exp_results/stream_results}
 run_omnisteval=${RUN_OMNISTEVAL:-1}
-processor_name=${PROCESSOR_NAME:-SimPOTrans-DOA-prefix}
+processor_name=${PROCESSOR_NAME:-SimEvolve-DOA-prefix}
 
 case "${device_arg}" in
     cpu|cuda|cuda:*)
@@ -138,7 +138,7 @@ fi
 
 export PYTHONPATH=${ROOT_PATH}/src:${PYTHONPATH:-}
 export UV_CACHE_DIR=${ROOT_PATH}/.uv-cache
-export MPLCONFIGDIR=${MPLCONFIGDIR:-/tmp/simpotrans-matplotlib}
+export MPLCONFIGDIR=${MPLCONFIGDIR:-/tmp/simevolve-matplotlib}
 mkdir -p "${MPLCONFIGDIR}"
 export SRC_LANG=${src_lang}
 export TGT_LANG=${tgt_lang}
@@ -293,7 +293,7 @@ with open(dst_path, "w", encoding="utf-8") as f:
 PY
 
     echo "------------------------------------------------"
-    echo "SimulStream SimPOTrans ${processor_name} evaluation"
+    echo "SimulStream SimEvolve ${processor_name} evaluation"
     echo "src=${src_lang}, tgt=${tgt_lang}, device=${runtime_device}, chunk=${chunk_size}s, doa_f=${cutoff_frames}"
     echo "mode=fixed-prefix, reset=soft-punctuation-audio-pruning, max_speech_context=${max_speech_context_seconds}s"
     echo "soft_speech_context_reset=${soft_speech_context_reset_seconds}s"

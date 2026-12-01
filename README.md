@@ -1,6 +1,6 @@
-# SimPOTrans
+# SimEvolve
 
-SimPOTrans is a research project for streaming speech translation. It includes multilingual SFT, XCOMET-based RL post-training, streaming evaluation, analysis tools, and a local browser demo.
+SimEvolve is a research project for streaming speech translation. It includes multilingual SFT, XCOMET-based RL post-training, streaming evaluation, analysis tools, and a local browser demo.
 
 ## Quick Start
 
@@ -9,8 +9,8 @@ SimPOTrans is a research project for streaming speech translation. It includes m
 - Clone with submodules:
 
   ```bash
-  git clone --recurse-submodules <simpotrans-repo-url>
-  cd SimPOTrans
+  git clone --recurse-submodules <simevolve-repo-url>
+  cd SimEvolve
   ```
 
   > **Note**: If the repository was cloned without submodules, initialize them afterwards:

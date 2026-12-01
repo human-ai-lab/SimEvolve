@@ -1,5 +1,5 @@
 type: demo.vad_wrapper.FixedDialogueVADProcessor
-base_speech_processor_class: stream_eval.processor.fixed_processor_dialogue.SimPOTransChunkProcessor
+base_speech_processor_class: stream_eval.processor.fixed_processor_dialogue.SimEvolveChunkProcessor
 
 speech_chunk_size: 2.0
 audio_step_size: 0.25
